@@ -208,12 +208,7 @@ describe("KeyvMemoryAdapter with lru.min - iterator", () => {
 		await keyv.set("live-2", 3);
 		await keyv.set("expired-2", 4, past);
 
-		const entries: unknown[] = [];
-		for await (const entry of keyv.iterator()) {
-			entries.push(entry);
-		}
-
-		expect(entries).toEqual([
+		expect(await Array.fromAsync(keyv.iterator())).toEqual([
 			["live-2", 3],
 			["live-1", 1],
 		]);

@@ -508,7 +508,7 @@ Key changes:
 - `iterator()` is now a built-in async generator method, not an assignable property
 - No arguments required (previously required `keyv.namespace`)
 - Automatically handles Map stores, storage adapters with `iterator()`, and unsupported stores
-- Expired entries are automatically filtered and deleted during iteration
+- The iterator skips expired entries. For memory stores, it deletes the expired entries it finds when it finishes or closes.
 - The `IteratorFunction` type has been removed
 - If the store does not support iteration, the generator finishes immediately without emitting an error
 

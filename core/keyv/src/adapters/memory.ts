@@ -74,6 +74,45 @@ export type KeyvMapType = {
 	has: (key: string) => boolean;
 };
 
+type IterableMemoryStore = KeyvMapType & {
+	entries: () => Iterable<[string, MemoryEntry | undefined]>;
+	peek?: (key: string) => MemoryEntry | undefined;
+};
+
+function deleteExpiredIteratorKeys(store: IterableMemoryStore, expiredKeys: Set<string>): void {
+	if (expiredKeys.size === 0) {
+		return;
+	}
+
+	// An LRU get() can change the cache order or evict a live entry.
+	const peek = typeof store.peek === "function" ? store.peek : undefined;
+	if (peek || store.get === Map.prototype.get) {
+		const read = peek ?? store.get;
+		for (const key of expiredKeys) {
+			if (isExpired(read.call(store, key))) {
+				store.delete(key);
+			}
+		}
+
+		return;
+	}
+
+	const stillExpired: string[] = [];
+	for (const [key, entry] of store.entries()) {
+		if (expiredKeys.delete(key) && isExpired(entry)) {
+			stillExpired.push(key);
+		}
+
+		if (expiredKeys.size === 0) {
+			break;
+		}
+	}
+
+	for (const key of stillExpired) {
+		store.delete(key);
+	}
+}
+
 /**
  * A Map-like store split into several internal Maps, such as BigMap. The
  * `clearExpiredInterval` timer sweeps one of them per tick instead of the whole store.
@@ -455,47 +494,30 @@ export class KeyvMemoryAdapter extends Hookified implements KeyvStorageAdapter {
 		Array<string | Awaited<Value> | undefined>,
 		void
 	> {
-		// Check if store supports iteration
-		if (typeof (this._store as Map<KeyvAny, KeyvAny>).entries !== "function") {
+		const store = this._store as IterableMemoryStore;
+		if (typeof store.entries !== "function") {
 			return;
 		}
 
-		const namespace = this._namespace;
-		// Delete the expired keys after the loop, also when the caller stops the loop early. The
-		// iterators of some stores, such as lru.min, skip entries when an entry is deleted in the loop.
-		// Each key keeps the entry it had, so a value written while the loop runs is not deleted.
-		const expiredEntries = new Map<string, MemoryEntry>();
+		const prefix = this._namespace ? `${this._namespace}${this._namespaceSeparator}` : "";
+		const expiredKeys = new Set<string>();
 
 		try {
-			for (const [key, raw] of (this._store as Map<KeyvAny, KeyvAny>).entries()) {
-				// Filter by namespace if set
-				if (namespace) {
-					if (!key.startsWith(`${namespace}${this._namespaceSeparator}`)) {
-						continue;
-					}
-				}
-
-				const entry = raw as MemoryEntry;
-
-				// Check expiration
-				if (isExpired(entry)) {
-					expiredEntries.set(key, entry);
+			for (const [key, entry] of store.entries()) {
+				if (prefix && !key.startsWith(prefix)) {
 					continue;
 				}
 
-				// Extract the key without namespace prefix
-				const keyWithoutPrefix = namespace
-					? key.slice(namespace.length + this._namespaceSeparator.length)
-					: key;
+				if (isExpired(entry)) {
+					expiredKeys.add(key);
+					continue;
+				}
 
-				yield [keyWithoutPrefix, entry?.value];
+				yield [prefix ? key.slice(prefix.length) : key, entry?.value as Awaited<Value> | undefined];
 			}
 		} finally {
-			for (const [key, entry] of expiredEntries) {
-				if (this._store.get(key) === entry) {
-					this._store.delete(key);
-				}
-			}
+			// Some stores, such as lru.min, skip entries if the loop deletes a key.
+			deleteExpiredIteratorKeys(store, expiredKeys);
 		}
 	}
 
