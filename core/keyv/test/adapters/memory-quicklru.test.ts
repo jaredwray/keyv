@@ -222,6 +222,22 @@ describe("KeyvMemoryAdapter with QuickLRU - createKeyv() Integration", () => {
 });
 
 describe("KeyvMemoryAdapter with QuickLRU - expired entries", () => {
+	test("should remove expired entries during iteration and keep live entries", async () => {
+		const lru = new QuickLRU<string, unknown>({ maxSize: 2 });
+		const keyv = new KeyvMemoryAdapter(lru);
+		await keyv.set("expired", 1, Date.now() - 1000);
+		await keyv.set("live-1", 2);
+		await keyv.set("live-2", 3);
+
+		expect(await Array.fromAsync(keyv.iterator())).toEqual([
+			["live-1", 2],
+			["live-2", 3],
+		]);
+		expect(lru.has("live-1")).toBe(true);
+		expect(lru.has("live-2")).toBe(true);
+		expect(lru.has("expired")).toBe(false);
+	});
+
 	test("should report an expired entry as missing from delete and remove it", async () => {
 		const lru = new QuickLRU<string, unknown>({ maxSize: 10 });
 		const keyv = new KeyvMemoryAdapter(lru);

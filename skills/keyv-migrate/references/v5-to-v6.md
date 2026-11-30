@@ -123,6 +123,8 @@ In TypeScript, `getRaw` returns `KeyvValue<T> | string | undefined`. Narrow it (
 
 `keyv.iterator()` is now a method that always exists and takes no arguments. It yields `[key, value]` pairs without the namespace prefix, skips expired entries, and ends at once when the store can't iterate. The `IteratorFunction` type is gone.
 
+For memory stores, the iterator deletes the expired entries it finds when it finishes or closes.
+
 ```js
 // v5
 for await (const [key, value] of keyv.iterator(keyv.namespace)) {}

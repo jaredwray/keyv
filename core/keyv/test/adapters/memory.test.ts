@@ -324,6 +324,29 @@ describe("Keyv Generic Store Iterator", () => {
 		expect(store.has("expired")).toBe(false);
 	});
 
+	test("should remove expired entries and keep a new value in a store that returns copies", async () => {
+		class CopyingMap extends Map<string, unknown> {
+			public override get(key: string): unknown {
+				return structuredClone(super.get(key));
+			}
+		}
+
+		const store = new CopyingMap();
+		const keyv = new KeyvMemoryAdapter(store);
+		const past = Date.now() - 1000;
+		await keyv.set("expired", 1, past);
+		await keyv.set("refreshed", 2, past);
+		await keyv.set("live", 3);
+
+		for await (const [key] of keyv.iterator()) {
+			expect(key).toBe("live");
+			await keyv.set("refreshed", 4);
+		}
+
+		expect(store.has("expired")).toBe(false);
+		expect(await keyv.get("refreshed")).toBe(4);
+	});
+
 	test("should refuse a namespaced clear() when the store has no keys()", async () => {
 		const map = new Map<string, unknown>();
 		const store = {
