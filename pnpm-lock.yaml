@@ -757,6 +757,22 @@ importers:
         specifier: ^0.33.0
         version: 0.33.0
 
+  storage/upstash:
+    dependencies:
+      '@upstash/redis':
+        specifier: ^1.41.1
+        version: 1.41.1
+      hookified:
+        specifier: ^3.1.0
+        version: 3.1.0
+      keyv:
+        specifier: workspace:^
+        version: link:../../core/keyv
+    devDependencies:
+      '@keyv/test-suite':
+        specifier: workspace:^
+        version: link:../../core/test-suite
+
   storage/valkey:
     dependencies:
       cluster-key-slot:
@@ -2343,6 +2359,9 @@ packages:
   '@ungap/structured-clone@1.2.1':
     resolution: {integrity: sha512-fEzPV3hSkSMltkw152tJKNARhOupqbH96MZWyRjNaYZOMIzbrTeQDG+MTc6Mr2pgzFQzFxAfmhGDNP5QK++2ZA==}
     deprecated: Potential CWE-502 - Update to 1.3.1 or higher
+
+  '@upstash/redis@1.41.1':
+    resolution: {integrity: sha512-HT5ixMRbylOM058GETYbh1DKV0Q5qL5bRf7YpOzpp3VR2YZNoYqsWznPvFWNFQEBTPcGANWoCDvA1+M2f6ub4w==}
 
   '@valkey/valkey-glide-darwin-arm64@2.5.3':
     resolution: {integrity: sha512-DB2dooH/OLhN6v2/rHbg5L+cynkYx/HhXSG/Iqs18+xaKvWlQZwdbfj5x2AXK0XObQVQaJKLMnc6+EYbv5+Img==}
@@ -4458,6 +4477,9 @@ packages:
   unconfig-core@7.5.0:
     resolution: {integrity: sha512-Su3FauozOGP44ZmKdHy2oE6LPjk51M/TRRjHv2HNCWiDvfvCoxC2lno6jevMA91MYAdCdwP05QnWdWpSbncX/w==}
 
+  uncrypto@0.1.3:
+    resolution: {integrity: sha512-Ql87qFHB3s/De2ClA9e0gsnS6zXG27SkTiSJwjCc9MebbfapQfuPzumMIUMi38ezPZVNFcHI9sUIepeQfw8J8Q==}
+
   undici-types@7.18.2:
     resolution: {integrity: sha512-AsuCzffGHJybSaRrmr5eHr81mwJU3kjw6M+uprWvCXiNeN9SOGwQ3Jn8jb8m3Z6izVgknn1R0FTCEAP2QrLY/w==}
 
@@ -5847,6 +5869,10 @@ snapshots:
     optional: true
 
   '@ungap/structured-clone@1.2.1': {}
+
+  '@upstash/redis@1.41.1':
+    dependencies:
+      uncrypto: 0.1.3
 
   '@valkey/valkey-glide-darwin-arm64@2.5.3':
     optional: true
@@ -8352,6 +8378,8 @@ snapshots:
     dependencies:
       '@quansync/fs': 1.0.0
       quansync: 1.0.0
+
+  uncrypto@0.1.3: {}
 
   undici-types@7.18.2: {}
 

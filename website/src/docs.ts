@@ -14,7 +14,8 @@ const adapterOrder: Record<string, number> = {
 	etcd: 19,
 	dynamo: 20,
 	"cloudflare-kv": 21,
-	bigmap: 22,
+	upstash: 22,
+	bigmap: 23,
 };
 
 const compressionOrder: Record<string, number> = {
