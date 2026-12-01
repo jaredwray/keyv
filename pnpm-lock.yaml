@@ -167,6 +167,7 @@ overrides:
   undici@>=7 <7.29.1: 8.12.3
   sharp@>=0.35 <0.35.5: 0.35.5
   vite@>=7 <7.3.8: 7.3.8
+  ws@>=8 <8.23.0: 8.23.0
 
 importers:
 
@@ -642,8 +643,8 @@ importers:
         specifier: workspace:^
         version: link:../../core/keyv
       mysql2:
-        specifier: ^3.24.6
-        version: 3.24.6(@types/node@24.19.2)
+        specifier: ^3.25.0
+        version: 3.25.0(@types/node@24.19.2)
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.6.3
@@ -3766,15 +3767,11 @@ packages:
   msgpackr@2.1.2:
     resolution: {integrity: sha512-JHAdwubWNEadHQsFAib6uXOzKFxY8QOWHu9LCCksOINMC+TjgaKS2Tdrw7dW5SY0LLz8YK2/YqLSi2vigQt05w==}
 
-  mysql2@3.24.6:
-    resolution: {integrity: sha512-enu73KhbAua2L3dIxjc6qg6ZJ7H3pt1BImZASWNWY5xSsmJ1ZuUPULTDGXgmJbI61vb+nJAG19IZclIq19UidQ==}
+  mysql2@3.25.0:
+    resolution: {integrity: sha512-uImBgrg4QjhwsTPT345hT0hBV55/QVX14AaO9J2H9qpVck6OCJ6w/j4tARZLdR0O0K91qtoE1C8YfTqg/I3j+A==}
     engines: {node: '>= 8.0'}
     peerDependencies:
       '@types/node': '>= 8'
-
-  named-placeholders@1.1.6:
-    resolution: {integrity: sha512-Tz09sEL2EEuv5fFowm419c1+a/jSMiBjI9gHxVLrVdbUkkNUUfjsVYs9pVZu5oCon/kmRh9TfLEObFtkVxmY0w==}
-    engines: {node: '>=8.0.0'}
 
   nanoid@3.3.20:
     resolution: {integrity: sha512-uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ==}
@@ -4239,8 +4236,8 @@ packages:
     resolution: {integrity: sha512-UcjcJOWknrNkF6PLX83qcHM6KHgVKNkV62Y8a5uYDVv9ydGQVwAHMKqHdJje1VTWpljG0WYpCDhrCdAOYH4TWg==}
     engines: {node: '>= 10.x'}
 
-  sql-escaper@1.5.1:
-    resolution: {integrity: sha512-4toX5E1fQbBrpfXidaHnF0669nkAdETeIPTs2SUjxxD7RRIs9ICG4gtpmfc68JCEKehsdwLFqBu9VlQqZ1P1gg==}
+  sql-escaper@1.10.1:
+    resolution: {integrity: sha512-NEyIQEAoIx5y2g5dsNvGdiVGpZce6PlGKusOF4dEYEZhZCLNrrKTBOFdUBLufCiun7mXwgyUd65jwsj1NRHBDg==}
     engines: {bun: '>=1.0.0', deno: '>=2.0.0', node: '>=12.0.0'}
 
   standard-as-callback@2.1.0:
@@ -4664,8 +4661,8 @@ packages:
     resolution: {integrity: sha512-PrpK5paUmMlCJiqdnqLx7r0jtPs6+pObjjLEGjLqgGFMFWdoeHMjK3xiWagW9pjQDpbqkp7rX8Xe2hxOs5eYIw==}
     engines: {node: ^22.18.0 || >=24.0.0}
 
-  ws@8.21.0:
-    resolution: {integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==}
+  ws@8.23.0:
+    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -6525,7 +6522,7 @@ snapshots:
       buffer-image-size: 0.6.4
       entities: 7.0.1
       whatwg-mimetype: 3.0.0
-      ws: 8.21.0
+      ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -7447,7 +7444,7 @@ snapshots:
       sharp: 0.35.5(@types/node@24.19.2)
       undici: 8.12.3
       workerd: 1.20260730.1
-      ws: 8.21.0
+      ws: 8.23.0
       youch: 4.1.0-beta.10
     transitivePeerDependencies:
       - '@types/node'
@@ -7503,7 +7500,7 @@ snapshots:
     optionalDependencies:
       msgpackr-extract: 3.0.4
 
-  mysql2@3.24.6(@types/node@24.19.2):
+  mysql2@3.25.0(@types/node@24.19.2):
     dependencies:
       '@types/node': 24.19.2
       aws-ssl-profiles: 1.1.2
@@ -7511,12 +7508,7 @@ snapshots:
       iconv-lite: 0.7.3
       long: 5.3.2
       lru.min: 1.1.5
-      named-placeholders: 1.1.6
-      sql-escaper: 1.5.1
-
-  named-placeholders@1.1.6:
-    dependencies:
-      lru.min: 1.1.5
+      sql-escaper: 1.10.1
 
   nanoid@3.3.20: {}
 
@@ -8140,7 +8132,7 @@ snapshots:
 
   split2@4.2.0: {}
 
-  sql-escaper@1.5.1: {}
+  sql-escaper@1.10.1: {}
 
   standard-as-callback@2.1.0: {}
 
@@ -8564,7 +8556,7 @@ snapshots:
       - '@types/react'
       - supports-color
 
-  ws@8.21.0: {}
+  ws@8.23.0: {}
 
   xdg-basedir@5.1.0: {}
 
