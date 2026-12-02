@@ -20,7 +20,14 @@ describe.each([false, true])("tracked iterator (cluster: %s)", (cluster) => {
 			cluster
 				? { cluster: true, addresses: [{ host: "127.0.0.1", port: 7201 }] }
 				: (process.env.VALKEY_URI ?? "redis://localhost:6371"),
-			{ namespace, useSets: true, defaultDecoder: Decoder.Bytes },
+			{
+				namespace,
+				useSets: true,
+				defaultDecoder: Decoder.Bytes,
+				// The GLIDE default request timeout is 250 ms.
+				// A saturated CI queue exceeds that limit, and set() then returns false.
+				requestTimeout: 5000,
+			},
 		);
 		stores.push(store);
 		return store;
@@ -41,8 +48,8 @@ describe.each([false, true])("tracked iterator (cluster: %s)", (cluster) => {
 		const namespace = `${faker.string.alphanumeric(12)}*?[x]\\`;
 		const parent = createStore(namespace);
 		const child = createStore(`${namespace}::archive`);
-		await parent.set("own:key", "parent");
-		await child.set("child:key", "child");
+		expect(await parent.set("own:key", "parent")).toBe(true);
+		expect(await child.set("child:key", "child")).toBe(true);
 
 		expect(await collect(parent)).toEqual([["own:key", "parent"]]);
 		expect(await collect(child)).toEqual([["child:key", "child"]]);
