@@ -69,6 +69,6 @@
 		"@biomejs/biome": "^2.6.9",
 		"@types/json-bigint": "^1.0.4",
 		"lz4-napi": "^2.10.0",
-		"rimraf": "^6.1.3"
+		"rimraf": "^6.1.4"
 	}
 }
