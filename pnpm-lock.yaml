@@ -166,7 +166,6 @@ overrides:
   semver@5.7.2: 7.8.5
   undici@>=7 <7.29.1: 8.12.3
   sharp@>=0.35 <0.35.5: 0.35.5
-  vite@>=7 <7.3.8: 7.3.8
   ws@>=8 <8.23.0: 8.23.0
 
 importers:
@@ -2408,7 +2407,7 @@ packages:
     resolution: {integrity: sha512-xLL3lkDegJZw+MGoGaCCsFayDZthGgpAtr3Vziyfc4p7xH89K7KRPcRBBh/kEYm0Aqkt5DtTmkYpBtRV/FrHZg==}
     peerDependencies:
       msw: ^2.4.9 || ^3.0.0
-      vite: 7.3.8
+      vite: ^6.0.0 || ^7.0.0 || ^8.0.0
     peerDependenciesMeta:
       msw:
         optional: true
@@ -4585,7 +4584,7 @@ packages:
       '@vitest/ui': 5.0.5
       happy-dom: '*'
       jsdom: '*'
-      vite: 7.3.8
+      vite: ^6.4.0 || ^7.0.0 || ^8.0.0
     peerDependenciesMeta:
       '@edge-runtime/vm':
         optional: true
