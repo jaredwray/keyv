@@ -67,7 +67,7 @@ See [Legacy Storage Adapters](/docs/legacy-storage-adapters/).
 
 ## Namespaces that share a prefix
 
-Most adapters store a key as `<namespace><separator><key>`: the memory adapter, the bridge adapter when it prefixes keys itself, Redis, Valkey, Etcd, DynamoDB, Cloudflare KV, and Memcache. The separator is `::` by default, and each of these adapters takes a `namespaceSeparator` option to change it.
+Most adapters store a key as `<namespace><separator><key>`: the memory adapter, the bridge adapter when it prefixes keys itself, Redis, Valkey, Etcd, DynamoDB, Cloudflare KV, Upstash Redis, and Memcache. The separator is `::` by default, and each of these adapters takes a `namespaceSeparator` option to change it.
 
 ```js
 const store = new KeyvRedis(redis, { namespace: "users", namespaceSeparator: "/" });
