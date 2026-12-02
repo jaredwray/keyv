@@ -56,17 +56,17 @@
 	"homepage": "https://github.com/jaredwray/keyv",
 	"dependencies": {
 		"@faker-js/faker": "^10.6.0",
-		"@vitest/coverage-v8": "^5.0.5",
+		"@vitest/coverage-v8": "^5.1.2",
 		"bignumber.js": "^11.1.5",
 		"json-bigint": "^1.0.0",
 		"timekeeper": "^2.3.1",
-		"vitest": "^5.0.5"
+		"vitest": "^5.1.2"
 	},
 	"peerDependencies": {
 		"keyv": "workspace:^"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.3",
+		"@biomejs/biome": "^2.6.9",
 		"@types/json-bigint": "^1.0.4",
 		"lz4-napi": "^2.10.0",
 		"rimraf": "^6.1.3"
