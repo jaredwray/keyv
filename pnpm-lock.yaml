@@ -504,8 +504,8 @@ importers:
         specifier: workspace:^
         version: link:../../core/keyv
       superjson:
-        specifier: ^2.2.2
-        version: 2.2.6
+        specifier: ^2.2.7
+        version: 2.2.7
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.6.9
@@ -4181,8 +4181,8 @@ packages:
   style-to-object@2.0.2:
     resolution: {integrity: sha512-QmbXPUylqU80HAgTOJeEOdbA40W9KtxmjMhQy+tq+b8F2aoh3aQLuy82hh2jm2qsC9hR9eI0+eQidTMydKcqRA==}
 
-  superjson@2.2.6:
-    resolution: {integrity: sha512-H+ue8Zo4vJmV2nRjpx86P35lzwDT3nItnIsocgumgr0hHMQ+ZGq5vrERg9kJBo5AWGmxZDhzDo+WVIJqkB0cGA==}
+  superjson@2.2.7:
+    resolution: {integrity: sha512-QK/H+tosbovdRvIuGqcWn8g3IxPZY7B8ZPowCAmWsV8bPvCk+bGMlZt90C4AxZjnzMO2WBRDacr1+0i1AOy/5g==}
     engines: {node: '>=16'}
 
   supports-color@10.2.2:
@@ -8025,7 +8025,7 @@ snapshots:
     dependencies:
       inline-style-parser: 0.2.9
 
-  superjson@2.2.6:
+  superjson@2.2.7:
     dependencies:
       copy-anything: 4.0.5
 
