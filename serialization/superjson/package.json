@@ -46,7 +46,7 @@
   },
   "homepage": "https://github.com/jaredwray/keyv",
   "dependencies": {
-    "superjson": "^2.2.2"
+    "superjson": "^2.2.7"
   },
   "peerDependencies": {
     "keyv": "workspace:^"
