@@ -471,6 +471,105 @@ describe("encryption", () => {
 				encryptionError,
 			);
 		});
+
+		test("reads fail with an error instead of returning unencrypted values", async () => {
+			const readError =
+				"Encryption needs serialization, which is disabled, so Keyv won't read unencrypted values. Remove `serialization: false` or the encryption adapter.";
+			const store = new Map<string, unknown>([
+				["card", { value: { value: "4111-1111-1111-1111", expires: null } }],
+			]);
+			const encryption = createMockEncryption();
+			const keyv = new Keyv({ store, serialization: false, encryption });
+			const errors: Error[] = [];
+			keyv.on("error", (error: Error) => {
+				errors.push(error);
+			});
+
+			expect(await keyv.get("card")).toBeUndefined();
+			expect(await keyv.getMany(["card"])).toEqual([undefined]);
+			expect(await keyv.getRaw("card")).toBeUndefined();
+			expect(await keyv.getManyRaw(["card"])).toEqual([undefined]);
+			expect(await keyv.has("card")).toBe(false);
+			expect(await keyv.hasMany(["card"])).toEqual([false]);
+			expect(await keyv.decode({ value: "secret" })).toBeUndefined();
+			expect(await Array.fromAsync(keyv.iterator())).toEqual([]);
+			expect(encryption.decrypt).not.toHaveBeenCalled();
+			expect(errors.map((error) => error.message)).toEqual(Array(8).fill(readError));
+
+			const keyvNoListener = new Keyv({
+				store,
+				serialization: false,
+				encryption: createMockEncryption(),
+			});
+			await expect(keyvNoListener.get("card")).rejects.toThrow(readError);
+		});
+	});
+
+	test("rejects non-string stored values across all read paths when encryption is enabled", async () => {
+		const store = new Map<string, unknown>([
+			["forged-obj", { value: { value: { role: "admin" }, expires: null } }],
+			["forged-arr", { value: [{ value: { role: "admin" }, expires: null }] }],
+			["forged-blob", { value: new Uint8Array([0xde, 0xad, 0xbe, 0xef]) }],
+		]);
+		const decrypt = vi.fn(async (data: string) => data.slice(4));
+		const encryption = {
+			encrypt: vi.fn(async (data: string) => `enc:${data}`),
+			decrypt,
+		};
+
+		for (const checkExpired of [true, false]) {
+			const keyv = new Keyv({ store, encryption, checkExpired });
+			const errors: Error[] = [];
+			keyv.on("error", (error: Error) => {
+				errors.push(error);
+			});
+
+			expect(await keyv.get("forged-obj")).toBeUndefined();
+			expect(await keyv.get("forged-arr")).toBeUndefined();
+			expect(await keyv.get("forged-blob")).toBeUndefined();
+			expect(await keyv.getMany(["forged-obj", "forged-arr"])).toEqual([undefined, undefined]);
+			expect(await keyv.getRaw("forged-obj")).toBeUndefined();
+			expect(await keyv.getManyRaw(["forged-obj", "forged-blob"])).toEqual([undefined, undefined]);
+			if (checkExpired) {
+				expect(await keyv.has("forged-obj")).toBe(false);
+				expect(await keyv.has("forged-blob")).toBe(false);
+				expect(await keyv.hasMany(["forged-obj", "forged-arr"])).toEqual([false, false]);
+				expect(await Array.fromAsync(keyv.iterator())).toEqual([]);
+			}
+
+			expect(decrypt).not.toHaveBeenCalled();
+			expect(errors.length).toBeGreaterThanOrEqual(8);
+			for (const error of errors) {
+				expect(error.message).toBe("Encrypted value must be a string.");
+			}
+		}
+
+		const keyvNoListener = new Keyv({ store, encryption });
+		await expect(keyvNoListener.get("forged-obj")).rejects.toThrow(
+			"Encrypted value must be a string.",
+		);
+	});
+
+	test("rejects non-string stored values when compression and serialization are enabled", async () => {
+		const store = new Map<string, unknown>([
+			["forged", { value: { value: "plain", expires: null } }],
+		]);
+		const decompress = vi.fn(async (data: string) => data);
+		const keyv = new Keyv({
+			store,
+			compression: {
+				compress: vi.fn(async (data: string) => data),
+				decompress,
+			},
+		});
+		const errors: Error[] = [];
+		keyv.on("error", (error: Error) => {
+			errors.push(error);
+		});
+
+		expect(await keyv.get("forged")).toBeUndefined();
+		expect(decompress).not.toHaveBeenCalled();
+		expect(errors.map((error) => error.message)).toEqual(["Compressed value must be a string."]);
 	});
 });
 
