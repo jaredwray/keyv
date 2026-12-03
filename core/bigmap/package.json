@@ -48,7 +48,7 @@
 	},
 	"homepage": "https://github.com/jaredwray/keyv",
 	"dependencies": {
-		"hashery": "^3.0.5",
+		"hashery": "^3.0.6",
 		"hookified": "^3.1.0"
 	},
 	"devDependencies": {
