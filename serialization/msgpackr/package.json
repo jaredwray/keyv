@@ -47,7 +47,7 @@
   },
   "homepage": "https://github.com/jaredwray/keyv",
   "dependencies": {
-    "msgpackr": "^2.1.2"
+    "msgpackr": "^2.1.4"
   },
   "peerDependencies": {
     "keyv": "workspace:^"
