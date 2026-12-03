@@ -52,7 +52,7 @@
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1178.0",
     "@aws-sdk/lib-dynamodb": "^3.1178.0",
-    "hookified": "^3.1.0"
+    "hookified": "^3.2.0"
   },
   "devDependencies": {
     "@keyv/test-suite": "workspace:^"
