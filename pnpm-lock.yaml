@@ -183,7 +183,7 @@ settings:
 
 overrides:
   semver@5.7.2: 7.8.6
-  undici@>=7 <7.29.1: 8.12.3
+  undici@>=7 <7.29.1: 8.13.1
   sharp@>=0.35 <0.35.5: 0.35.5
   ws@>=8 <8.23.0: 8.23.0
 
@@ -4364,6 +4364,10 @@ packages:
     resolution: {integrity: sha512-+fdndUTwBP86cVjihTp21hZHo7d6oj1c/47XPA3lL8mM0XHs+C4EkcjmgRsFnFk2f/UONGDy9ItBItmXsLOQHw==}
     engines: {node: '>=22.19.0'}
 
+  undici@8.13.1:
+    resolution: {integrity: sha512-Kt7EaPjh0s93lJH/PmW3d5rhkcpUa6fS3jqZ7+YGxNd9L7Xy/i827xe4C2uhhq+pJebM4tQOl5AgHmW11G5Skg==}
+    engines: {node: '>=22.19.0'}
+
   unicode-emoji-modifier-base@1.0.0:
     resolution: {integrity: sha512-yLSH4py7oFH3oG/9K+XWrz1pSi3dfUrWEnInbxMfArOfc1+33BlGPQtLsOYwvdMy11AwUBetYuaRxSPqgkq+8g==}
     engines: {node: '>=4'}
@@ -4645,7 +4649,7 @@ snapshots:
       '@standard-schema/spec': 1.1.0
       '@workflow/serde': 4.1.0
       eventsource-parser: 3.1.0
-      undici: 8.12.3
+      undici: 8.13.1
       zod: 4.6.7
 
   '@ai-sdk/provider@4.0.29':
@@ -4961,7 +4965,7 @@ snapshots:
       cacheable: 2.5.0
       hookified: 1.15.1
       http-cache-semantics: 4.2.0
-      undici: 8.12.3
+      undici: 8.13.1
 
   '@cacheable/utils@2.5.0':
     dependencies:
@@ -7288,7 +7292,7 @@ snapshots:
     dependencies:
       '@cspotcode/source-map-support': 0.8.1
       sharp: 0.35.5(@types/node@24.19.2)
-      undici: 8.12.3
+      undici: 8.13.1
       workerd: 1.20260730.1
       ws: 8.23.0
       youch: 4.1.0-beta.10
@@ -8194,6 +8198,8 @@ snapshots:
   undici-types@7.24.6: {}
 
   undici@8.12.3: {}
+
+  undici@8.13.1: {}
 
   unicode-emoji-modifier-base@1.0.0: {}
 
