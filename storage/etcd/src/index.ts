@@ -77,7 +77,7 @@ function toEnvelope(object: Record<string, unknown>): Envelope | undefined {
 	const { e, n } = object;
 	const valid =
 		"v" in object &&
-		(e === null || typeof e === "number") &&
+		(e === null || (typeof e === "number" && Number.isFinite(e))) &&
 		(n === undefined || n === null || typeof n === "string") &&
 		Object.keys(object).every((field) => field === "v" || field === "e" || field === "n");
 	return valid ? (object as Envelope) : undefined;
@@ -412,27 +412,18 @@ export class KeyvEtcd<GenericValue = KeyvAny> extends Hookified {
 			return { value: undefined, expired: false };
 		}
 
-		try {
-			const parsed = jsonSerializer.parse<unknown>(raw as string);
-			if (parsed === null || typeof parsed !== "object") {
-				return { value: raw as T, expired: false };
-			}
-
-			const envelope = parsed as { v: T; e: number | null };
-			if (envelope.v === undefined) {
-				// Not our envelope format — return as-is.
-				return { value: raw as T, expired: false };
-			}
-
-			if (envelope.e !== null && Date.now() > envelope.e) {
-				return { value: undefined, expired: true };
-			}
-
-			return { value: envelope.v, expired: false };
-		} catch {
-			// Not valid JSON — return as-is.
+		const object = parseObject(raw as string);
+		const envelope = object && toEnvelope(object);
+		if (!envelope) {
+			// Not our envelope format — return as-is.
 			return { value: raw as T, expired: false };
 		}
+
+		if (envelope.e !== null && Date.now() > envelope.e) {
+			return { value: undefined, expired: true };
+		}
+
+		return { value: envelope.v as T, expired: false };
 	}
 
 	/**
