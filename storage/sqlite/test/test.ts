@@ -409,6 +409,53 @@ describe("has and hasMany", () => {
 		expect(await keyv.has(expiredKey1)).toBe(false);
 		expect(await keyv.has(expiredKey2)).toBe(false);
 	});
+
+	test("should not delete concurrent fresh writes during lazy-expiration reads", async () => {
+		const methods = ["get", "getMany", "has", "hasMany"] as const;
+
+		for (const method of methods) {
+			const keyv = new KeyvSqlite("sqlite://:memory:");
+			const key = faker.string.uuid();
+			const expiredAt = Date.now() - 1000;
+			const freshExpires = Date.now() + 60_000;
+			await keyv.set(key, "stale", expiredAt);
+
+			const originalQuery = keyv.query.bind(keyv);
+			let intercepted = false;
+			keyv.query = async (sqlString: string, ...parameter: unknown[]) => {
+				const rows = await originalQuery(sqlString, ...parameter);
+				if (!intercepted && sqlString.startsWith("SELECT")) {
+					intercepted = true;
+					await originalQuery(
+						`INSERT INTO ${keyv.table} (key, value, namespace, expires)
+						VALUES(?, ?, ?, ?)
+						ON CONFLICT(key, namespace)
+						DO UPDATE SET value=excluded.value, expires=excluded.expires;`,
+						key,
+						"fresh",
+						"",
+						freshExpires,
+					);
+				}
+
+				return rows;
+			};
+
+			if (method === "get") {
+				expect(await keyv.get(key)).toBeUndefined();
+			} else if (method === "getMany") {
+				expect(await keyv.getMany([key])).toEqual([undefined]);
+			} else if (method === "has") {
+				expect(await keyv.has(key)).toBe(false);
+			} else {
+				expect(await keyv.hasMany([key])).toEqual([false]);
+			}
+
+			keyv.query = originalQuery;
+			expect(await keyv.get(key)).toBe("fresh");
+			await keyv.disconnect();
+		}
+	});
 });
 
 describe("delete and deleteMany", () => {

@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import pg, { type Pool, type PoolConfig } from "pg";
 
 type CachedPool = {
@@ -6,43 +7,112 @@ type CachedPool = {
 };
 
 /**
- * Generates a deterministic cache key from a URI and pool configuration.
- * Different configurations for the same URI produce different keys so
- * each unique (URI, config) pair gets its own pool. Option keys are sorted
- * before serialization so that key ordering does not affect the result.
- * @param {string} uri - The PostgreSQL connection URI.
- * @param {PoolConfig} options - The pool configuration to fold into the key.
- * @returns {string} A stable string key uniquely identifying the (URI, config) pair.
+ * Serializes a pool configuration value into a canonical cache key fragment.
+ * Returns `undefined` when the value contains functions, symbols, non-finite numbers,
+ * circular references, or non-plain objects such as custom TLS contexts, so callers
+ * bypass shared pool caching instead of colliding on dropped fields.
  */
-function getCacheKey(uri: string, options: PoolConfig): string {
-	const sortedKeys = Object.keys(options).sort();
-	const sorted: Record<string, unknown> = {};
-	for (const key of sortedKeys) {
-		sorted[key] = (options as Record<string, unknown>)[key];
+function serializeCacheValue(value: unknown, seen: Set<object>): string | undefined {
+	if (value === null || typeof value === "boolean" || typeof value === "string") {
+		return JSON.stringify(value);
 	}
 
-	return `${uri}::${JSON.stringify(sorted)}`;
+	if (typeof value === "number") {
+		return Number.isFinite(value) ? JSON.stringify(value) : undefined;
+	}
+
+	if (typeof value !== "object") {
+		return undefined;
+	}
+
+	if (seen.has(value)) {
+		return undefined;
+	}
+
+	if (Buffer.isBuffer(value)) {
+		return `{"$buffer":${JSON.stringify(value.toString("base64"))}}`;
+	}
+
+	if (Array.isArray(value)) {
+		seen.add(value);
+		const items: string[] = [];
+		for (const item of value) {
+			const serialized = serializeCacheValue(item, seen);
+			if (serialized === undefined) {
+				seen.delete(value);
+				return undefined;
+			}
+
+			items.push(serialized);
+		}
+
+		seen.delete(value);
+		return `[${items.join(",")}]`;
+	}
+
+	const proto = Object.getPrototypeOf(value);
+	if (proto !== Object.prototype && proto !== null) {
+		return undefined;
+	}
+
+	if (Object.getOwnPropertySymbols(value).length > 0) {
+		return undefined;
+	}
+
+	seen.add(value);
+	const record = value as Record<string, unknown>;
+	const entries: string[] = [];
+	for (const key of Object.keys(record).sort()) {
+		const entryValue = record[key];
+		if (entryValue === undefined) {
+			continue;
+		}
+
+		const serialized = serializeCacheValue(entryValue, seen);
+		if (serialized === undefined) {
+			seen.delete(value);
+			return undefined;
+		}
+
+		entries.push(`${JSON.stringify(key)}:${serialized}`);
+	}
+
+	seen.delete(value);
+	return `{${entries.join(",")}}`;
+}
+
+/**
+ * Generates a deterministic cache key from a URI and pool configuration, or `undefined`
+ * when the configuration contains values that cannot be serialized safely for sharing.
+ * @param {string} uri - The PostgreSQL connection URI.
+ * @param {PoolConfig} options - The pool configuration to fold into the key.
+ * @returns {string | undefined} A stable cache key, or `undefined` to bypass pool sharing.
+ */
+function getCacheKey(uri: string, options: PoolConfig): string | undefined {
+	const serialized = serializeCacheValue(options, new Set<object>());
+	return serialized === undefined ? undefined : `${uri}::${serialized}`;
 }
 
 /**
  * Creates a manager for PostgreSQL connection pools with explicit lifecycle control.
  * Pools are shared by URI + config — multiple adapter instances connecting
  * to the same database with the same configuration reuse a single pg.Pool.
- * Each `getPool` call takes a reference; `endPool` releases one. The underlying
+ * Configurations with functions or non-plain objects bypass sharing and receive a dedicated pool.
+ * Each `getPool` call takes a reference; `endPool` or `releasePool` releases one. The underlying
  * pool is closed only when the last reference is released.
  * @returns {object} A pool manager exposing `getPool`, `endPool`, `releasePool`, and `endAllPools`.
  */
 export const createPoolManager = () => {
-	const pools = new Map<string, CachedPool>();
+	const pools = new Map<string | symbol, CachedPool>();
 
 	/**
 	 * Releases one reference to a cached pool, ending and removing it when none remain.
-	 * @param {string} key - The pool's cache key.
+	 * @param {string | symbol} key - The pool's cache key.
 	 * @param {CachedPool} cached - The cached pool entry.
 	 * @returns {Promise<void>} Resolves once the pool has been closed, or immediately if other
 	 * references remain.
 	 */
-	const release = async (key: string, cached: CachedPool) => {
+	const release = async (key: string | symbol, cached: CachedPool) => {
 		cached.refs -= 1;
 		if (cached.refs > 0) {
 			return;
@@ -55,12 +125,20 @@ export const createPoolManager = () => {
 	return {
 		/**
 		 * Returns the pool for the given URI and config, creating and caching it on first use.
+		 * Configurations that cannot be serialized safely receive an unshared pool that is still
+		 * closed by `releasePool` and `endAllPools`.
 		 * @param {string} uri - The PostgreSQL connection URI.
 		 * @param {PoolConfig} [options] - Optional pool configuration. Defaults to an empty object.
-		 * @returns {Pool} The shared `pg.Pool` for the (URI, config) pair.
+		 * @returns {Pool} The `pg.Pool` for the (URI, config) pair.
 		 */
 		getPool(uri: string, options: PoolConfig = {}): Pool {
 			const key = getCacheKey(uri, options);
+			if (key === undefined) {
+				const created = new pg.Pool({ connectionString: uri, ...options });
+				pools.set(Symbol("uncached-pool"), { pool: created, refs: 1 });
+				return created;
+			}
+
 			const existing = pools.get(key);
 			if (existing) {
 				existing.refs += 1;
@@ -81,6 +159,10 @@ export const createPoolManager = () => {
 		 */
 		async endPool(uri: string, options: PoolConfig = {}) {
 			const key = getCacheKey(uri, options);
+			if (key === undefined) {
+				return;
+			}
+
 			const existing = pools.get(key);
 			if (!existing) {
 				return;

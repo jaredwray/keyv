@@ -423,8 +423,8 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 		}
 
 		if (isExpired(row.expires, now)) {
-			const del = `DELETE FROM ${escapeIdentifier(this._schema)}.${escapeIdentifier(this._table)} WHERE key = $1 AND COALESCE(namespace, '') = COALESCE($2, '')`;
-			await this.query(del, [key, ns]);
+			const del = `DELETE FROM ${escapeIdentifier(this._schema)}.${escapeIdentifier(this._table)} WHERE key = $1 AND COALESCE(namespace, '') = COALESCE($2, '') AND expires IS NOT NULL AND expires <= $3`;
+			await this.query(del, [key, ns, now]);
 			return undefined;
 		}
 
@@ -459,8 +459,8 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 		}
 
 		if (expiredKeys.length > 0) {
-			const del = `DELETE FROM ${escapeIdentifier(this._schema)}.${escapeIdentifier(this._table)} WHERE key = ANY($1) AND COALESCE(namespace, '') = COALESCE($2, '')`;
-			await this.query(del, [expiredKeys, ns]);
+			const del = `DELETE FROM ${escapeIdentifier(this._schema)}.${escapeIdentifier(this._table)} WHERE key = ANY($1) AND COALESCE(namespace, '') = COALESCE($2, '') AND expires IS NOT NULL AND expires <= $3`;
+			await this.query(del, [expiredKeys, ns, now]);
 		}
 
 		return keys.map(
@@ -589,8 +589,8 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 		}
 
 		if (isExpired(rows[0].expires, now)) {
-			const del = `DELETE FROM ${escapeIdentifier(this._schema)}.${escapeIdentifier(this._table)} WHERE key = $1 AND COALESCE(namespace, '') = COALESCE($2, '')`;
-			await this.query(del, [key, ns]);
+			const del = `DELETE FROM ${escapeIdentifier(this._schema)}.${escapeIdentifier(this._table)} WHERE key = $1 AND COALESCE(namespace, '') = COALESCE($2, '') AND expires IS NOT NULL AND expires <= $3`;
+			await this.query(del, [key, ns, now]);
 			return false;
 		}
 
@@ -621,8 +621,8 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 		}
 
 		if (expiredKeys.length > 0) {
-			const del = `DELETE FROM ${escapeIdentifier(this._schema)}.${escapeIdentifier(this._table)} WHERE key = ANY($1) AND COALESCE(namespace, '') = COALESCE($2, '')`;
-			await this.query(del, [expiredKeys, ns]);
+			const del = `DELETE FROM ${escapeIdentifier(this._schema)}.${escapeIdentifier(this._table)} WHERE key = ANY($1) AND COALESCE(namespace, '') = COALESCE($2, '') AND expires IS NOT NULL AND expires <= $3`;
+			await this.query(del, [expiredKeys, ns, now]);
 		}
 
 		return keys.map((key) => validKeys.has(key));

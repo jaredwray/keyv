@@ -454,8 +454,8 @@ export class KeyvSqlite extends Hookified implements KeyvStorageAdapter {
 		}
 
 		if (isExpired(row.expires, now)) {
-			const del = `DELETE FROM ${this.getCleanTableName()} WHERE key = ? AND namespace = ?`;
-			await this.query(del, key, ns);
+			const del = `DELETE FROM ${this.getCleanTableName()} WHERE key = ? AND namespace = ? AND expires IS NOT NULL AND expires <= ?`;
+			await this.query(del, key, ns, now);
 			return undefined;
 		}
 
@@ -475,7 +475,7 @@ export class KeyvSqlite extends Hookified implements KeyvStorageAdapter {
 	): Promise<Array<KeyvStorageGetResult<Value | undefined>>> {
 		const ns = this.getNamespaceValue();
 		const now = Date.now();
-		const batchSize = 998; // 999 max params - 1 for namespace
+		const batchSize = 997; // 999 max params - 1 for namespace - 1 for expires
 		const validMap = new Map<string, Value>();
 
 		for (let i = 0; i < keys.length; i += batchSize) {
@@ -494,8 +494,8 @@ export class KeyvSqlite extends Hookified implements KeyvStorageAdapter {
 
 			if (expiredKeys.length > 0) {
 				const expiredPlaceholders = expiredKeys.map(() => "?").join(", ");
-				const del = `DELETE FROM ${this.getCleanTableName()} WHERE key IN (${expiredPlaceholders}) AND namespace = ?`;
-				await this.query(del, ...expiredKeys, ns);
+				const del = `DELETE FROM ${this.getCleanTableName()} WHERE key IN (${expiredPlaceholders}) AND namespace = ? AND expires IS NOT NULL AND expires <= ?`;
+				await this.query(del, ...expiredKeys, ns, now);
 			}
 		}
 
@@ -652,8 +652,8 @@ export class KeyvSqlite extends Hookified implements KeyvStorageAdapter {
 		}
 
 		if (isExpired(rows[0].expires, now)) {
-			const del = `DELETE FROM ${this.getCleanTableName()} WHERE key = ? AND namespace = ?`;
-			await this.query(del, key, ns);
+			const del = `DELETE FROM ${this.getCleanTableName()} WHERE key = ? AND namespace = ? AND expires IS NOT NULL AND expires <= ?`;
+			await this.query(del, key, ns, now);
 			return false;
 		}
 
@@ -670,7 +670,7 @@ export class KeyvSqlite extends Hookified implements KeyvStorageAdapter {
 	public async hasMany(keys: string[]): Promise<boolean[]> {
 		const ns = this.getNamespaceValue();
 		const now = Date.now();
-		const batchSize = 998; // 999 max params - 1 for namespace
+		const batchSize = 997; // 999 max params - 1 for namespace - 1 for expires
 		const validKeys = new Set<string>();
 
 		for (let i = 0; i < keys.length; i += batchSize) {
@@ -689,8 +689,8 @@ export class KeyvSqlite extends Hookified implements KeyvStorageAdapter {
 
 			if (expiredKeys.length > 0) {
 				const expiredPlaceholders = expiredKeys.map(() => "?").join(", ");
-				const del = `DELETE FROM ${this.getCleanTableName()} WHERE key IN (${expiredPlaceholders}) AND namespace = ?`;
-				await this.query(del, ...expiredKeys, ns);
+				const del = `DELETE FROM ${this.getCleanTableName()} WHERE key IN (${expiredPlaceholders}) AND namespace = ? AND expires IS NOT NULL AND expires <= ?`;
+				await this.query(del, ...expiredKeys, ns, now);
 			}
 		}
 

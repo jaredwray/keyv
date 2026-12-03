@@ -421,12 +421,7 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 		if (this._checkExpired) {
 			[data] = await this.decodeWithExpire<Value>(key as string, rawData);
 		} else {
-			data =
-				rawData === undefined || rawData === null
-					? undefined
-					: typeof rawData === "string"
-						? await this.decode<Value>(rawData)
-						: (rawData as KeyvValue<Value>);
+			data = await this.decode<Value>(rawData);
 		}
 
 		if (data === undefined) {
@@ -516,13 +511,7 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 				deserialized = await this.decodeWithExpire<Value>(keys, rawData as unknown[]);
 			} else {
 				deserialized = await Promise.all(
-					(rawData as unknown[]).map(async (row) => {
-						if (row === undefined || row === null) {
-							return undefined;
-						}
-
-						return typeof row === "string" ? this.decode<Value>(row) : (row as KeyvValue<Value>);
-					}),
+					(rawData as unknown[]).map(async (row) => this.decode<Value>(row)),
 				);
 			}
 
@@ -570,13 +559,7 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 		if (this._checkExpired) {
 			[data] = await this.decodeWithExpire<Value>(key, rawData);
 		} else {
-			data =
-				rawData === undefined || rawData === null
-					? undefined
-					: typeof rawData === "string"
-						? await this.decode<Value>(rawData)
-						: /* v8 ignore next -- @preserve */
-							(rawData as KeyvValue<Value>);
+			data = await this.decode<Value>(rawData);
 		}
 
 		if (data === undefined) {
@@ -636,13 +619,7 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 				result = await this.decodeWithExpire<Value>(keys, rawData as unknown[]);
 			} else {
 				result = await Promise.all(
-					(rawData as unknown[]).map(async (row) => {
-						if (row === undefined || row === null) {
-							return undefined;
-						}
-
-						return typeof row === "string" ? this.decode<Value>(row) : (row as KeyvValue<Value>);
-					}),
+					(rawData as unknown[]).map(async (row) => this.decode<Value>(row)),
 				);
 			}
 
@@ -1099,14 +1076,17 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 
 		try {
 			for await (const [key, raw] of this._store.iterator()) {
-				const data = await this.decode(raw as string);
+				const data = await this.decode(raw);
+				if (data === undefined) {
+					continue;
+				}
 
-				if (this._checkExpired && data && isDataExpired(data)) {
+				if (this._checkExpired && isDataExpired(data)) {
 					await this.delete(key as string);
 					continue;
 				}
 
-				yield [key as string, data?.value];
+				yield [key as string, data.value];
 			}
 		} catch (error) {
 			// Like the other methods: with an `error` listener the iteration ends, without one it rejects.
@@ -1160,6 +1140,16 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 		}
 
 		if (!this._serialization) {
+			if (this._encryption?.decrypt || this._encryption?.encrypt) {
+				this.emit(
+					KeyvEvents.ERROR,
+					new Error(
+						"Encryption needs serialization, which is disabled, so Keyv won't read unencrypted values. Remove `serialization: false` or the encryption adapter.",
+					),
+				);
+				return undefined;
+			}
+
 			return typeof data === "string" ? undefined : (data as KeyvValue<T>);
 		}
 
@@ -1167,11 +1157,19 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 			let result: unknown = data;
 
 			if (this._encryption?.decrypt) {
-				result = await this._encryption.decrypt(result as string);
+				if (typeof result !== "string") {
+					throw new Error("Encrypted value must be a string.");
+				}
+
+				result = await this._encryption.decrypt(result);
 			}
 
 			if (this._compression?.decompress) {
-				result = await this._compression.decompress(result as string);
+				if (typeof result !== "string") {
+					throw new Error("Compressed value must be a string.");
+				}
+
+				result = await this._compression.decompress(result);
 			}
 
 			if (typeof result === "string") {
@@ -1198,7 +1196,7 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 		rawData: unknown | unknown[],
 	): Promise<Array<KeyvValue<Value> | undefined>> {
 		const keyArray = Array.isArray(keys) ? keys : [keys];
-		const dataArray = Array.isArray(rawData) ? (rawData as unknown[]) : [rawData];
+		const dataArray = Array.isArray(keys) ? (rawData as unknown[]) : [rawData];
 
 		const results: Array<KeyvValue<Value> | undefined> = [];
 
@@ -1208,10 +1206,7 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 				continue;
 			}
 
-			const deserialized =
-				typeof row === "string"
-					? await this.decode<Value>(row as string)
-					: (row as KeyvValue<Value>);
+			const deserialized = await this.decode<Value>(row);
 
 			if (deserialized === undefined || deserialized === null) {
 				results.push(undefined);
