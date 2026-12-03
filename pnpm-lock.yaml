@@ -608,8 +608,8 @@ importers:
         specifier: workspace:^
         version: link:../../core/keyv
       memcache:
-        specifier: ^1.12.0
-        version: 1.12.0
+        specifier: ^1.12.1
+        version: 1.12.1
     devDependencies:
       '@keyv/compress-gzip':
         specifier: workspace:^
@@ -3471,8 +3471,8 @@ packages:
   mdurl@2.1.0:
     resolution: {integrity: sha512-1+HBaOx0zi/dQWht8rNv9MYf9qqpqL/kxI0hXImU6Y547zM6Sni8BQibt7ifgMcYtQg41ao3Ivd6cnSM86inpg==}
 
-  memcache@1.12.0:
-    resolution: {integrity: sha512-Z0pqHanr7OmiG5O997pkZ5afNE50tUZEGz+SgAdXQA5hVRTuhZHA9YikVRHuXAgwl1qIrbjSLZDm4POt1jG4bg==}
+  memcache@1.12.1:
+    resolution: {integrity: sha512-truslp8HWvqsN9t7rWqdx1syDpVkEWNh1kmgVyRikTLQ361onwqGso3CcTN93wEW8qW3tlP/ZQRmXk2lc25FTQ==}
     engines: {node: '>=22.19.0', pnpm: '>=12'}
 
   memory-pager@1.5.0:
@@ -6980,7 +6980,7 @@ snapshots:
 
   mdurl@2.1.0: {}
 
-  memcache@1.12.0:
+  memcache@1.12.1:
     dependencies:
       hashery: 3.0.5
       hookified: 3.1.0
