@@ -303,8 +303,8 @@ importers:
   core/bigmap:
     dependencies:
       hashery:
-        specifier: ^3.0.5
-        version: 3.0.5
+        specifier: ^3.0.6
+        version: 3.0.6
       hookified:
         specifier: ^3.1.0
         version: 3.1.0
@@ -3051,8 +3051,8 @@ packages:
     resolution: {integrity: sha512-iZyKG96/JwPz1N55vj2Ie2vXbhu440zfUfJvSwEqEbeLluk7NnapfGqa7LH0mOsnDxTF85Mx8/dyR6HfqcbmbQ==}
     engines: {node: '>=20'}
 
-  hashery@3.0.5:
-    resolution: {integrity: sha512-JqXNwGkTWXpPcz6I1nQVPcVUt8fFOQpl4mRlAjJttrv2J3Sh+c1ZvA/PmglZyf6BHYoL9C0q3w7Q47lXOigfOA==}
+  hashery@3.0.6:
+    resolution: {integrity: sha512-o5cIFPKDvcNbz8gjVfiguXhjnByXuEPLT3c39hsxD59sLA/6odMTRQNT2DFskAo/i8URfwLZfnqJG1xjVCBi+Q==}
     engines: {node: '>=22.18'}
 
   hasown@2.0.2:
@@ -6109,7 +6109,7 @@ snapshots:
       ai: 7.0.143(zod@4.6.7)
       colorette: 2.0.20
       ecto: 5.1.0(supports-color@10.2.2)
-      hashery: 3.0.5
+      hashery: 3.0.6
       ipaddr.js: 2.5.0
       jiti: 2.7.0
       undici: 8.12.3
@@ -6390,7 +6390,7 @@ snapshots:
     dependencies:
       hookified: 1.15.1
 
-  hashery@3.0.5:
+  hashery@3.0.6:
     dependencies:
       hookified: 3.1.0
 
@@ -6982,7 +6982,7 @@ snapshots:
 
   memcache@1.12.1:
     dependencies:
-      hashery: 3.0.5
+      hashery: 3.0.6
       hookified: 3.1.0
 
   memory-pager@1.5.0: {}
@@ -8381,7 +8381,7 @@ snapshots:
     dependencies:
       ai: 7.0.143(zod@4.6.7)
       cacheable: 2.5.0
-      hashery: 3.0.5
+      hashery: 3.0.6
       hookified: 3.1.0
       html-react-parser: 6.1.7(react@19.3.1)
       js-yaml: 5.5.0
