@@ -16,12 +16,17 @@ function createInMemoryEtcdFetch(entries: Map<string, string>) {
 			const rangeEnd = body.range_end ? Buffer.from(body.range_end, "base64").toString("utf8") : "";
 			const kvs: Array<{ key: string; value?: string }> = [];
 			for (const [k, v] of [...entries.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-				const matches = rangeEnd ? k >= startKey && (rangeEnd === "\0" || k < rangeEnd) : k === startKey;
+				const matches = rangeEnd
+					? k >= startKey && (rangeEnd === "\0" || k < rangeEnd)
+					: k === startKey;
 				if (matches) {
 					kvs.push(
 						body.keys_only
 							? { key: Buffer.from(k).toString("base64") }
-							: { key: Buffer.from(k).toString("base64"), value: Buffer.from(v).toString("base64") },
+							: {
+									key: Buffer.from(k).toString("base64"),
+									value: Buffer.from(v).toString("base64"),
+								},
 					);
 				}
 			}
