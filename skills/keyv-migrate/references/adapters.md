@@ -83,6 +83,8 @@ With `@keyv/fs`, call order starts when operations reach the shared adapter in o
 For each key, `get()`, `has()`, `getMany()`, and `hasMany()` see earlier writes, deletes, and namespace clears.
 Await the Keyv write before a read or an iterator that depends on it.
 
+On the directory store, a completed `clear()` also removes expiry files in `tmp/` for that namespace. A later load or sweep does not restore those entries.
+
 ## `@keyv/bigmap`
 
 - Emits Hookified events (`BigMapEvents`). The `MapInterfacee` type is now `MapInterface`.
