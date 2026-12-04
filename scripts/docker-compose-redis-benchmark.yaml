@@ -7,7 +7,7 @@ networks:
       com.docker.network.bridge.gateway_mode_ipv4: isolated
 services:
   redis:
-    image: redis:8.10.2-trixie@sha256:97ec88159e6d7cfb5ddef9015386087d58a912de80112f06ebdfa78fa5989901
+    image: redis:8.12.0-trixie@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
     command: ["redis-server", "--io-threads", "4", "--save", ""]
     cpuset: "${BENCH_SERVER_CPUS:-}"
   valkey:
