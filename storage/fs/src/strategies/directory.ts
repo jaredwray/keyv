@@ -225,16 +225,14 @@ export class DirectoryStrategy extends Strategy {
 				}
 			}
 
-			// Drop parked expiry files after the rename. A park that starts later finds no source
-			// file. Recovery then cannot put an old entry back.
+			// Remove expiry files in `tmp/` after the rename. A `park()` call that starts later
+			// finds no source file. Recovery then cannot put an old entry back.
 			await this.dropParked(ns);
 		} finally {
 			release();
-		}
-
-		if (moved !== undefined) {
-			const trash = moved;
-			this.inBackground(fsOps.rm(trash, { recursive: true, force: true }));
+			if (moved !== undefined) {
+				this.inBackground(fsOps.rm(moved, { recursive: true, force: true }));
+			}
 		}
 	}
 
@@ -911,24 +909,22 @@ export class DirectoryStrategy extends Strategy {
 	 * Removes expiry files in `tmp/` for one namespace.
 	 * `clear()` does this after it moves the namespace directory away.
 	 * A later recovery cannot put those entries back when a write creates the shard again.
-	 * @param ns - The namespace `clear()` removes. `undefined` means no namespace.
+	 * @param ns - The namespace that `clear()` removes. `undefined` means no namespace.
 	 */
 	private async dropParked(ns: Namespace): Promise<void> {
-		const names = await readdirOrEmpty(this.temporaryDirectory);
-		for (const name of names) {
-			if (!name.endsWith(".expired")) {
-				continue;
-			}
-
+		const names = (await readdirOrEmpty(this.temporaryDirectory)).filter((name) =>
+			name.endsWith(".expired"),
+		);
+		await mapLimit(names, CONCURRENCY, async (name) => {
 			const file = path.join(this.temporaryDirectory, name);
 			const header = await readHeaderLine(file);
 			// A missing or damaged header has no namespace. Leave it for recovery, which removes it.
 			if (header === undefined || header.namespace !== ns) {
-				continue;
+				return;
 			}
 
 			await unlinkIfExists(file);
-		}
+		});
 	}
 
 	/**
