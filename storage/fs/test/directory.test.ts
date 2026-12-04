@@ -34,6 +34,17 @@ function entryFile(root: string, key: string, ns?: string): string {
 	return path.join(root, "data", namespace, hash.slice(0, 2), `${hash}.kv`);
 }
 
+/** Finds a different key whose entry file goes in the same shard directory. */
+function sameShardKey(key: string): string {
+	const prefix = hashName(key).slice(0, 2);
+	for (let index = 0; ; index++) {
+		const candidate = `other${index}`;
+		if (candidate !== key && hashName(candidate).slice(0, 2) === prefix) {
+			return candidate;
+		}
+	}
+}
+
 function collectErrors(store: KeyvFs): unknown[] {
 	const errors: unknown[] = [];
 	store.on("error", (error) => errors.push(error));
@@ -1070,6 +1081,78 @@ describe("directory strategy recovery of entries being checked", () => {
 		expect(await store.get("k")).toBe("v1");
 		expect(readdirSync(path.join(root, "tmp"))).toEqual([]);
 		await store.disconnect();
+	});
+
+	test("a completed clear drops a parked entry, so a later write does not restore it", async () => {
+		const { root, store } = newStore();
+		await store.set("old", "before-clear");
+		const other = sameShardKey("old");
+		renameSync(entryFile(root, "old"), path.join(root, "tmp", "1-crash.expired"));
+		await store.clear();
+		expect(existsSync(path.join(root, "tmp", "1-crash.expired"))).toBe(false);
+		await store.set(other, "after-clear");
+		expect(await store.get("old")).toBeUndefined();
+		await store.clearExpired();
+		expect(await store.get("old")).toBeUndefined();
+		expect(await store.get(other)).toBe("after-clear");
+		await store.disconnect();
+	});
+
+	test("clear drops a parked entry only for the namespace it clears", async () => {
+		const { root, store } = newStore();
+		await store.set("plain", "keep");
+		store.namespace = "users";
+		await store.set("old", "before-clear");
+		const other = sameShardKey("old");
+		renameSync(entryFile(root, "old", "users"), path.join(root, "tmp", "1-users.expired"));
+		renameSync(entryFile(root, "plain"), path.join(root, "tmp", "1-plain.expired"));
+		await store.clear();
+		await store.set(other, "after-clear");
+		await store.clearExpired();
+		expect(await store.get("old")).toBeUndefined();
+		expect(await store.get(other)).toBe("after-clear");
+		store.namespace = undefined;
+		expect(await store.get("plain")).toBe("keep");
+
+		// A clear with no namespace keeps a parked entry of a named namespace.
+		renameSync(entryFile(root, "plain"), path.join(root, "tmp", "2-plain.expired"));
+		renameSync(entryFile(root, other, "users"), path.join(root, "tmp", "2-users.expired"));
+		await store.clear();
+		await store.set(sameShardKey("plain"), "after-plain-clear");
+		await store.clearExpired();
+		expect(await store.get("plain")).toBeUndefined();
+		store.namespace = "users";
+		expect(await store.get(other)).toBe("after-clear");
+		await store.disconnect();
+	});
+
+	test("clear removes the trashed namespace and other parked files when one unlink fails", async () => {
+		const { root, store } = newStore();
+		await store.set("a", "1");
+		await store.set("b", "2");
+		await store.set("keep", "3");
+		const first = path.join(root, "tmp", "1-a.expired");
+		const second = path.join(root, "tmp", "2-b.expired");
+		renameSync(entryFile(root, "a"), first);
+		renameSync(entryFile(root, "b"), second);
+		const unlink = fsOps.unlink;
+		let failed: string | undefined;
+		vi.spyOn(fsOps, "unlink").mockImplementation((async (target: string) => {
+			if (failed === undefined && target.endsWith(".expired")) {
+				failed = target;
+				throw errno("EIO");
+			}
+
+			return unlink(target);
+		}) as never);
+		await expect(store.clear()).rejects.toThrow("EIO");
+		vi.restoreAllMocks();
+		expect(failed).toBeDefined();
+		const other = failed === first ? second : first;
+		expect(existsSync(failed as string)).toBe(true);
+		expect(existsSync(other)).toBe(false);
+		await store.disconnect();
+		expect(readdirSync(path.join(root, "trash"))).toEqual([]);
 	});
 
 	test("an entry left in tmp/ whose header is not valid UTF-8 is removed, not put back under another key", async () => {

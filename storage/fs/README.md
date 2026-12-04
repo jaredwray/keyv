@@ -147,7 +147,7 @@ File names are SHA-256 hashes, sharded into 256 directories by their first two c
 - **Read** reads the key's file and checks that its header names the same key and namespace. An expired entry is deleted and reported as missing.
 - **Write** writes the entry to `tmp/`, then renames it into `data/`, so a reader sees the old entry or the new one.
 - **Delete** moves the key's file into `tmp/`, reads its header there, and removes it.
-- **Clear** renames the namespace's directory into `trash/` (one step, whatever its size), then removes it.
+- **Clear** renames the namespace directory into `trash/` in one step. It then removes that directory. It also removes expiry files in `tmp/` for that namespace. A later load or sweep does not restore those entries.
 - **Iterator** walks the namespace's directory.
 
 ### Choosing a strategy
@@ -237,7 +237,7 @@ Use `await keyv.set(...)` before a read that depends on that write.
 Await pending writes before you use `iterator()` to see their effects.
 
 - **`"file"` strategy: one process per file.** Each process holds the whole store in memory and saves all of it, so two processes writing one file overwrite each other's changes. There is no lock; give each process its own file, or use the `"directory"` strategy. Worker threads count as separate processes.
-- **`"directory"` strategy: several processes are fine.** Run them as the same user, since entry files are private to their owner. Each write replaces one file atomically, and the last write to a key wins. On a file system with hard links, expiry cleanup preserves a newer write from another process. To check, it moves the entry aside for a moment; in that moment, the other process misses the key (a `get` returns `undefined`, a `delete` returns `false`) until the entry is put back. If a process crashes in that moment, the entry is put back by the next process that opens the store or sweeps it. A `delete` also moves the entry aside before it reads it, so it deletes only the entry that it reports on: a write from another process after that move is kept. A `clear()` in one process and a `set` in another are not ordered.
+- **`"directory"` strategy: several processes are fine.** Run them as the same user, since entry files are private to their owner. Each write replaces one file atomically, and the last write to a key wins. On a file system with hard links, expiry cleanup preserves a newer write from another process. To check, it moves the entry aside for a moment; in that moment, the other process misses the key (a `get` returns `undefined`, a `delete` returns `false`) until the entry is put back. If a process crashes in that moment, the entry is put back by the next process that opens the store or sweeps it. Before `clear()` completes, it removes each expiry file in `tmp/` for its namespace. The next process that opens the store or sweeps it does not put those entries back. A `delete` also moves the entry aside before it reads it, so it deletes only the entry that it reports on: a write from another process after that move is kept. A `clear()` in one process and a `set` in another are not ordered.
 
 Network file systems are not supported.
 
