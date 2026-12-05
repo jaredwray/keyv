@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { computeDistTag, isVersionGte, packArgs, packedTarballFor, parseVersion, publishArgs } from "./release-publish.ts";
 
@@ -121,5 +123,16 @@ describe("publishArgs", () => {
 	test("always includes --provenance (required for npm provenance attestation)", () => {
 		expect(publishArgs("./packed/keyv.tgz", "latest")).toContain("--provenance");
 		expect(publishArgs("./packed/keyv-redis.tgz", "beta")).toContain("--provenance");
+	});
+});
+
+describe("@keyv/fs publish hold", () => {
+	// The release job skips a private package. npm also refuses to publish it.
+	// Keep @keyv/fs private until the adapter is ready.
+	test("stays private so the release does not stage it", () => {
+		const pkgPath = path.resolve(import.meta.dirname, "../storage/fs/package.json");
+		const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { name: string; private?: boolean };
+		expect(pkg.name).toBe("@keyv/fs");
+		expect(pkg.private).toBe(true);
 	});
 });

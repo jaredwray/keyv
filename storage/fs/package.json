@@ -2,6 +2,7 @@
 	"name": "@keyv/fs",
 	"version": "6.1.0",
 	"description": "Filesystem storage adapter for Keyv",
+	"private": true,
 	"type": "module",
 	"main": "./dist/index.mjs",
 	"module": "./dist/index.mjs",
