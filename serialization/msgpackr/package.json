@@ -1,6 +1,6 @@
 {
   "name": "@keyv/serialize-msgpackr",
-  "version": "6.1.0",
+  "version": "6.2.0",
   "description": "MessagePack serialization adapter for Keyv using msgpackr",
   "type": "module",
   "main": "./dist/index.mjs",

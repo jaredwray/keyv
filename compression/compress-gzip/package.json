@@ -1,6 +1,6 @@
 {
   "name": "@keyv/compress-gzip",
-  "version": "6.1.0",
+  "version": "6.2.0",
   "description": "gzip compression for keyv",
   "type": "module",
   "main": "./dist/index.mjs",

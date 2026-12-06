@@ -1,6 +1,6 @@
 {
 	"name": "@keyv/compress-lz4",
-	"version": "6.1.0",
+	"version": "6.2.0",
 	"description": "lz4 compression for Keyv",
 	"type": "module",
 	"main": "./dist/index.mjs",
