@@ -44,6 +44,7 @@ Every package below is released at the same version as `keyv` from v6 on. All of
 - `keySize` is now `keyLength`.
 - The primary key is now `(namespace, id)`, and the key column is `VARBINARY`. Old tables need the migration script; see [stored-data.md](stored-data.md#postgresql-and-mysql).
 - `keyv` is now a peer dependency; install it next to the adapter.
+- The adapter uses `mysql2` 3.26 or later. A `caching_sha2_password` or `sha256_password` user on a connection without TLS can fail with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`. Look for a `KeyvMysql` call with no `ssl` and no `socketPath`. Tell the user to set `ssl`, or to set `serverPublicKey` to the server's RSA public key. Do not add `allowPublicKeyRetrieval: true` yourself: it lets anyone on the network path recover the password. Only the user can accept that risk.
 
 ## `@keyv/mongo`
 

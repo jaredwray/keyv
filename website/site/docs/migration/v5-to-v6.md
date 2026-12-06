@@ -46,6 +46,7 @@ Keyv v6 is the current stable release, starting with 6.1.0. This guide covers th
   - [`@keyv/redis` `keyPrefixSeparator` Is Now `namespaceSeparator`](#keyvredis-keyprefixseparator-is-now-namespaceseparator)
   - [`@keyv/redis` Matches the Namespace Literally](#keyvredis-matches-the-namespace-literally)
   - [`@keyv/redis` `connectionTimeout` Turns Off Auto-Reconnect](#keyvredis-connectiontimeout-turns-off-auto-reconnect)
+  - [`@keyv/mysql` Needs TLS or a Trusted RSA Key for `caching_sha2_password`](#keyvmysql-needs-tls-or-a-trusted-rsa-key-for-caching_sha2_password)
 - [New Features](#new-features)
   - [Keyv v6 Versioning](#keyv-v6-versioning)
   - [Keyv v5 Maintenance Mode](#keyv-v5-maintenance-mode)
@@ -859,6 +860,38 @@ const store = new KeyvRedis(
 - If you set `connectionTimeout` and want the client to reconnect on its own, pass `socket.reconnectStrategy` in the client options, as above
 - Read `store.client` again after a failed connect instead of keeping the old reference
 - On a client you pass in, set `socket.connectTimeout` no higher than `connectionTimeout`. A TCP connect that is still pending can't be aborted
+
+---
+
+### `@keyv/mysql` Needs TLS or a Trusted RSA Key for `caching_sha2_password`
+
+`@keyv/mysql` uses `mysql2` 3.26 or later. This release fixes GHSA-cc6q-ch5m-cffx. A server can now get a user's password only over TLS or with a key that you trust.
+
+The change applies to a user with the `caching_sha2_password` or `sha256_password` plugin, on a connection without TLS. The server sometimes asks for full authentication, for example at the first login after a restart. Then the connection fails with the error code `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`. In v5, `mysql2` got the server's RSA public key over the connection without TLS. Anyone on the network path could replace that key and recover the password.
+
+**v6 (after):**
+```javascript
+import KeyvMysql from '@keyv/mysql';
+import fs from 'node:fs';
+
+// Recommended: connect over TLS and verify the server certificate and host name
+const store = new KeyvMysql({
+  uri: 'mysql://user:pass@localhost:3306/dbname',
+  ssl: { ca: fs.readFileSync('/certs/ca.pem'), verifyIdentity: true },
+});
+
+// Or give the server's RSA public key that you trust
+const pinned = new KeyvMysql({
+  uri: 'mysql://user:pass@localhost:3306/dbname',
+  serverPublicKey: fs.readFileSync('/certs/server-public-key.pem'),
+});
+```
+
+**What this means for you:**
+- Connections over TLS or a Unix socket (`socketPath`) do not change
+- Users with `mysql_native_password` do not change
+- Otherwise, set `ssl` or `serverPublicKey`. With `ssl`, also set `verifyIdentity: true`. Without it, `mysql2` does not verify that the certificate is for the host in `uri`
+- Set `allowPublicKeyRetrieval: true` only on a network that you trust. This option brings back the v5 behavior and its risk
 
 ---
 

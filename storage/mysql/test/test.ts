@@ -1968,6 +1968,53 @@ describe("disconnect", () => {
 	});
 });
 
+describe("RSA authentication without TLS", () => {
+	/** Creates a caching_sha2_password user that needs RSA full authentication at its next login. */
+	async function createSha2User(admin: KeyvMysqlAdapter) {
+		const user = `keyv_sha2_${faker.string.alphanumeric(8).toLowerCase()}`;
+		const password = faker.string.alphanumeric(16);
+		await admin.query(
+			mysql.format("CREATE USER ?@'%' IDENTIFIED WITH caching_sha2_password BY ?", [
+				user,
+				password,
+			]),
+		);
+		await admin.query(mysql.format("GRANT ALL ON keyv_test.* TO ?@'%'", [user]));
+		// FLUSH PRIVILEGES clears the authentication cache, so the next login uses RSA.
+		await admin.query("FLUSH PRIVILEGES");
+		return { user, password };
+	}
+
+	test("passes allowPublicKeyRetrieval and serverPublicKey to mysql2", async () => {
+		const admin = new KeyvMysql({ uri });
+		const [keyRow] = await admin.query<mysql.RowDataPacket[]>(
+			"SHOW STATUS LIKE 'Caching_sha2_password_rsa_public_key'",
+		);
+		const serverPublicKey = String(keyRow.Value);
+		const users: string[] = [];
+
+		try {
+			const blocked = await createSha2User(admin);
+			users.push(blocked.user);
+			const blockedStore = new KeyvMysql({ uri, ...blocked });
+			await expect(blockedStore.get("key")).rejects.toMatchObject({
+				code: "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED",
+			});
+
+			for (const options of [{ allowPublicKeyRetrieval: true }, { serverPublicKey }]) {
+				const credentials = await createSha2User(admin);
+				users.push(credentials.user);
+				const sha2Store = new KeyvMysql({ uri, ...credentials, ...options });
+				expect(await sha2Store.get(faker.string.alphanumeric(10))).toBeUndefined();
+			}
+		} finally {
+			for (const user of users) {
+				await admin.query(mysql.format("DROP USER IF EXISTS ?@'%'", [user]));
+			}
+		}
+	});
+});
+
 describe("connection string", () => {
 	const connectionSamples = [
 		{

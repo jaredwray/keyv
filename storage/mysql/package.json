@@ -52,7 +52,7 @@
 	"homepage": "https://github.com/jaredwray/keyv",
 	"dependencies": {
 		"hookified": "^3.2.0",
-		"mysql2": "^3.25.0"
+		"mysql2": "^3.26.1"
 	},
 	"peerDependencies": {
 		"keyv": "workspace:^"
