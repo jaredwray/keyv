@@ -19,14 +19,16 @@ allowBuilds:
 minimumReleaseAge: 10080
 minimumReleaseAgeStrict: true
 minimumReleaseAgeIgnoreMissingTime: false
-# GHSA-f763-mv98-7rv9. mysql2 3.25.0 is the first fixed release.
-# mysql2 3.25.0 depends on sql-escaper ^1.10.0.
+# GHSA-jxvc-9hcf-fw42, GHSA-mxg9-wm8p-75g7, GHSA-cc6q-ch5m-cffx and
+# GHSA-mccj-fxgw-vqw2. mysql2 3.26.0 is the first fixed release for all four.
+# mysql2 3.26.1 adds only bug fixes and has the same dependencies.
+# mysql2 3.26.1 depends on sql-escaper ^1.10.0.
 # sql-escaper 1.10.1 keeps that line and fixes further escape bugs.
-# npm published mysql2 3.25.0 on 2026-11-29 and sql-escaper 1.10.1 on 2026-11-30.
+# npm published mysql2 3.26.1 on 2026-12-03 and sql-escaper 1.10.1 on 2026-11-30.
 # minimumReleaseAge blocks both releases.
 # This list allows only these exact versions.
 minimumReleaseAgeExclude:
-  - mysql2@3.25.0
+  - mysql2@3.26.1
   - sql-escaper@1.10.1
 trustPolicy: no-downgrade
 strictDepBuilds: true
