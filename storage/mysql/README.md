@@ -39,6 +39,7 @@ MySQL/MariaDB storage adapter for [Keyv](https://github.com/jaredwray/keyv).
   - [.disconnect()](#disconnect)
 - [Connection Pooling](#connection-pooling)
 - [SSL](#ssl)
+  - [Connections without TLS](#connections-without-tls)
 - [PlanetScale](#planetscale)
   - [Password and connection string](#password-and-connection-string)
   - [TLS](#tls)
@@ -518,6 +519,27 @@ const keyvMysql = new KeyvMysql({
 });
 const keyv = new Keyv({ store: keyvMysql });
 ```
+
+### Connections without TLS
+
+The `caching_sha2_password` and `sha256_password` plugins send the password encrypted with the server's RSA public key. On a connection without TLS, `mysql2` does not get this key from the server by default. If the server asks for full authentication, the connection fails with the error code `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`.
+
+To connect, use one of these options:
+
+- Set `ssl`, as in the example above. This is the recommended option.
+- Set `serverPublicKey` to the server's RSA public key in PEM format. Get the key from a source that you trust.
+- Set `allowPublicKeyRetrieval: true`. Use this option only on a network that you trust. Anyone on the network path can replace the key and recover the password.
+
+```js
+import fs from 'node:fs';
+
+const keyvMysql = new KeyvMysql({
+	uri: 'mysql://user:pass@localhost:3306/dbname',
+	serverPublicKey: fs.readFileSync('/certs/server-public-key.pem'),
+});
+```
+
+Connections over a Unix socket (`socketPath`) and users with `mysql_native_password` do not need these options.
 
 ## PlanetScale
 
