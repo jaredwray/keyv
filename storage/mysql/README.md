@@ -526,7 +526,7 @@ The `caching_sha2_password` and `sha256_password` plugins send the password encr
 
 To connect, use one of these options:
 
-- Set `ssl` and keep certificate verification on, for example `ssl: { ca: fs.readFileSync('/certs/ca.pem') }`. This is the recommended option. Do not set `rejectUnauthorized: false`: the example above uses it only for local test servers.
+- Set `ssl` and keep certificate verification on, for example `ssl: { ca: fs.readFileSync('/certs/ca.pem'), verifyIdentity: true }`. This is the recommended option. `verifyIdentity: true` makes `mysql2` verify that the certificate is for the host in `uri`. Do not set `rejectUnauthorized: false`: the example above uses it only for local test servers.
 - Set `serverPublicKey` to the server's RSA public key in PEM format. Get the key from a source that you trust.
 - Set `allowPublicKeyRetrieval: true`. Use this option only on a network that you trust. Anyone on the network path can replace the key and recover the password.
 

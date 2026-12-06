@@ -874,10 +874,10 @@ The change applies to a user with the `caching_sha2_password` or `sha256_passwor
 import KeyvMysql from '@keyv/mysql';
 import fs from 'node:fs';
 
-// Recommended: connect over TLS
+// Recommended: connect over TLS and verify the server certificate and host name
 const store = new KeyvMysql({
   uri: 'mysql://user:pass@localhost:3306/dbname',
-  ssl: { ca: fs.readFileSync('/certs/ca.pem') },
+  ssl: { ca: fs.readFileSync('/certs/ca.pem'), verifyIdentity: true },
 });
 
 // Or give the server's RSA public key that you trust
@@ -890,7 +890,7 @@ const pinned = new KeyvMysql({
 **What this means for you:**
 - Connections over TLS or a Unix socket (`socketPath`) do not change
 - Users with `mysql_native_password` do not change
-- Otherwise, set `ssl` or `serverPublicKey`
+- Otherwise, set `ssl` or `serverPublicKey`. With `ssl`, also set `verifyIdentity: true`. Without it, `mysql2` does not verify that the certificate is for the host in `uri`
 - Set `allowPublicKeyRetrieval: true` only on a network that you trust. This option brings back the v5 behavior and its risk
 
 ---
