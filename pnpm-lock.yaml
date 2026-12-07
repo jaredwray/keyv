@@ -791,6 +791,9 @@ importers:
       '@keyv/test-suite':
         specifier: workspace:^
         version: link:../../core/test-suite
+      '@redis/client':
+        specifier: ^6.3.0
+        version: 6.4.0(@opentelemetry/api@1.9.1)
 
   storage/valkey:
     dependencies:

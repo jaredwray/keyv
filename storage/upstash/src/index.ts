@@ -25,13 +25,27 @@ export type KeyvUpstashOptions = {
 };
 
 /**
+ * Options for {@link KeyvUpstash} when you give your own `@upstash/redis` client, for example one
+ * from `@upstash/redis/cloudflare` or `@upstash/redis/fastly`.
+ */
+export type KeyvUpstashClientOptions = Pick<KeyvUpstashOptions, "namespace" | "namespaceSeparator">;
+
+/** The client methods that {@link isRedis} checks for. */
+const redisMethods = ["pipeline", "multi", "get", "set", "mget", "scan"] as const;
+
+/**
  * Detects an `@upstash/redis` client. It checks the shape instead of `instanceof`, so it also
  * accepts a client from a different copy of the package.
  * @param value - The value to test.
  * @returns `true` if the value is an `@upstash/redis` client.
  */
 function isRedis(value: unknown): value is Redis {
-	return typeof (value as Redis | undefined)?.pipeline === "function";
+	if (typeof value !== "object" || value === null) {
+		return false;
+	}
+
+	const candidate = value as Record<string, unknown>;
+	return redisMethods.every((method) => typeof candidate[method] === "function");
 }
 
 /**
@@ -50,6 +64,22 @@ function checkClient(client: Redis): Redis {
 	}
 
 	return client;
+}
+
+/**
+ * Turns an absolute `expires` time into the `SET` expiry option. A value that is not a finite
+ * number means no expiry. The time is rounded up to a whole millisecond, and a time at or below
+ * zero becomes `1`, a time in the past, so Redis expires the key at once instead of rejecting
+ * the command.
+ * @param expires - Absolute expiry as Unix ms since epoch.
+ * @returns The `{ pxat }` option, or `undefined` for no expiry.
+ */
+function toExpiry(expires: number | undefined): { pxat: number } | undefined {
+	if (typeof expires !== "number" || !Number.isFinite(expires)) {
+		return undefined;
+	}
+
+	return { pxat: Math.max(1, Math.ceil(expires)) };
 }
 
 /**
@@ -82,23 +112,30 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 
 	/**
 	 * Creates a new KeyvUpstash adapter.
-	 * @param options - A {@link KeyvUpstashOptions} object, or an `@upstash/redis` client. Create
-	 * the client with `automaticDeserialization: false`, so it returns the stored strings as-is.
+	 * @param clientOrOptions - A {@link KeyvUpstashOptions} object, or an `@upstash/redis` client.
+	 * Create the client with `automaticDeserialization: false`, so it returns the stored strings
+	 * as-is.
+	 * @param options - The namespace options. Use them with a client; with an options object they
+	 * override its `namespace` and `namespaceSeparator`.
 	 * @throws If the client does not have `automaticDeserialization: false`.
 	 */
-	constructor(options?: KeyvUpstashOptions | Redis) {
+	constructor(clientOrOptions?: KeyvUpstashOptions | Redis, options?: KeyvUpstashClientOptions) {
 		super({ throwOnEmptyListeners: false });
 
-		if (isRedis(options)) {
-			this._client = checkClient(options);
-			return;
+		let settings: KeyvUpstashClientOptions;
+		if (isRedis(clientOrOptions)) {
+			this._client = checkClient(clientOrOptions);
+			settings = { ...options };
+		} else {
+			const { url, token } = clientOrOptions ?? {};
+			this._client =
+				url || token
+					? new Redis({ url, token, automaticDeserialization: false })
+					: Redis.fromEnv({ automaticDeserialization: false });
+			settings = { ...clientOrOptions, ...options };
 		}
 
-		const { url, token, namespace, namespaceSeparator } = options ?? {};
-		this._client =
-			url || token
-				? new Redis({ url, token, automaticDeserialization: false })
-				: Redis.fromEnv({ automaticDeserialization: false });
+		const { namespace, namespaceSeparator } = settings;
 		this._namespace = namespace;
 		if (namespaceSeparator !== undefined) {
 			this._namespaceSeparator = namespaceSeparator;
@@ -185,17 +222,18 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 	}
 
 	/**
-	 * Stores a value. An `expires` time sets the key to expire at that time with `PXAT`.
+	 * Stores a value. An `expires` time sets the key to expire at that time with `PXAT` (see
+	 * {@link toExpiry} for how it is checked and rounded).
 	 * @param key - The key to store.
 	 * @param value - The value to store (a serialized string when used through Keyv).
 	 * @param expires - Absolute expiry as Unix ms since epoch, or `undefined` for no expiry.
 	 * @returns `true` when the value is stored.
 	 */
 	public async set(key: string, value: unknown, expires?: number): Promise<boolean> {
-		const result =
-			typeof expires === "number"
-				? await this._client.set(this.formatKey(key), toStoredValue(value), { pxat: expires })
-				: await this._client.set(this.formatKey(key), toStoredValue(value));
+		const expiry = toExpiry(expires);
+		const result = expiry
+			? await this._client.set(this.formatKey(key), toStoredValue(value), expiry)
+			: await this._client.set(this.formatKey(key), toStoredValue(value));
 		return result === "OK";
 	}
 
@@ -211,8 +249,9 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 
 		const pipeline = this._client.pipeline();
 		for (const { key, value, expires } of entries) {
-			if (typeof expires === "number") {
-				pipeline.set(this.formatKey(key), toStoredValue(value), { pxat: expires });
+			const expiry = toExpiry(expires);
+			if (expiry) {
+				pipeline.set(this.formatKey(key), toStoredValue(value), expiry);
 			} else {
 				pipeline.set(this.formatKey(key), toStoredValue(value));
 			}
@@ -314,9 +353,13 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 			if (owned.length > 0) {
 				const values = await this._client.mget<Array<Value | null>>(owned);
 				for (const [index, key] of owned.entries()) {
-					// A key deleted between SCAN and MGET has a null value.
-					/* v8 ignore next -- @preserve */
-					yield [this.removeKeyPrefix(key), values[index] ?? undefined];
+					const value = values[index];
+					// A key that expired or was deleted between SCAN and MGET has a null value.
+					if (value === null || value === undefined) {
+						continue;
+					}
+
+					yield [this.removeKeyPrefix(key), value];
 				}
 			}
 		} while (cursor !== "0");
@@ -385,7 +428,7 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 	/**
 	 * Keeps the `SCAN` results that belong to this adapter. With a namespace, these are the keys
 	 * that start with the namespace prefix. With no namespace, these are the keys that do not
-	 * contain the separator.
+	 * contain the separator, or all keys when the separator is empty.
 	 * @param keys - The keys that `SCAN` returned.
 	 * @returns The keys that `clear()` and `iterator()` can use.
 	 */
@@ -393,6 +436,10 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 		if (this._namespace) {
 			const prefix = `${this._namespace}${this._namespaceSeparator}`;
 			return keys.filter((key) => key.startsWith(prefix));
+		}
+
+		if (this._namespaceSeparator === "") {
+			return keys;
 		}
 
 		return keys.filter((key) => !key.includes(this._namespaceSeparator));
@@ -403,11 +450,15 @@ export default KeyvUpstash;
 
 /**
  * Creates a Keyv instance with the Upstash Redis adapter.
- * @param options - {@link KeyvUpstashOptions} or an `@upstash/redis` client.
+ * @param clientOrOptions - {@link KeyvUpstashOptions} or an `@upstash/redis` client.
+ * @param options - The namespace options, for use with a client.
  * @returns A Keyv instance that uses the Upstash Redis adapter.
  */
-export function createKeyv(options?: KeyvUpstashOptions | Redis): Keyv {
-	const adapter = new KeyvUpstash(options);
+export function createKeyv(
+	clientOrOptions?: KeyvUpstashOptions | Redis,
+	options?: KeyvUpstashClientOptions,
+): Keyv {
+	const adapter = new KeyvUpstash(clientOrOptions, options);
 	return new Keyv({ store: adapter, namespace: adapter.namespace });
 }
 

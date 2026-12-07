@@ -78,18 +78,6 @@ services:
       - 6380:6380
     volumes:
       - ../storage/redis/tls:/tls
-  keyv_upstash_redis:
-    image: redis:8.10.2-trixie@sha256:97ec88159e6d7cfb5ddef9015386087d58a912de80112f06ebdfa78fa5989901
-  keyv_upstash:
-    image: hiett/serverless-redis-http:0.0.10@sha256:65128347949bca511e448fd7238780d624573d74c22b79155a7563db19e9b678
-    environment:
-      SRH_MODE: env
-      SRH_TOKEN: keyv_upstash_token
-      SRH_CONNECTION_STRING: redis://keyv_upstash_redis:6379
-    ports:
-      - 8079:80
-    depends_on:
-      - keyv_upstash_redis
   keyv_mongo:
     image: mongo:7.0.48@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1
     restart: always

@@ -26,6 +26,7 @@ Use [Upstash Redis](https://upstash.com/docs/redis/overall/getstarted) as a Keyv
 - [Usage](#usage)
 - [Usage with an Existing Client](#usage-with-an-existing-client)
 - [Usage with Namespaces](#usage-with-namespaces)
+- [Commands per Call](#commands-per-call)
 - [Options](#options)
 - [Properties](#properties)
 - [Methods](#methods)
@@ -90,6 +91,44 @@ const redis = Redis.fromEnv({ automaticDeserialization: false });
 const keyv = new Keyv(new KeyvUpstash(redis));
 ```
 
+Give the namespace options as the second argument:
+
+```js
+const store = new KeyvUpstash(redis, { namespace: 'cache', namespaceSeparator: ':' });
+// or
+const keyv = createKeyv(redis, { namespace: 'cache' });
+```
+
+This is also how you use the edge builds of `@upstash/redis`. In Cloudflare Workers, read the credentials from the `env` binding:
+
+```js
+import Keyv from 'keyv';
+import KeyvUpstash from '@keyv/upstash';
+import { Redis } from '@upstash/redis/cloudflare';
+
+export default {
+  async fetch(request, env) {
+    const redis = Redis.fromEnv(env, { automaticDeserialization: false });
+    const keyv = new Keyv(new KeyvUpstash(redis, { namespace: 'cache' }));
+    // ...
+  },
+};
+```
+
+In Fastly Compute, pass the backend name:
+
+```js
+import { Redis } from '@upstash/redis/fastly';
+
+const redis = new Redis({
+  url: '<UPSTASH_REDIS_REST_URL>',
+  token: '<UPSTASH_REDIS_REST_TOKEN>',
+  backend: 'upstash',
+  automaticDeserialization: false,
+});
+const store = new KeyvUpstash(redis);
+```
+
 ## Usage with Namespaces
 
 ```js
@@ -108,6 +147,23 @@ await keyv2.set('foo', 'bar2');
 const value1 = await keyv1.get('foo'); // 'bar1'
 const value2 = await keyv2.get('foo'); // 'bar2'
 ```
+
+## Commands per Call
+
+Upstash bills each Redis command. Batch methods send one HTTP request, but every command in it counts.
+
+| Method | Commands |
+|---|---|
+| `get`, `set`, `has` | 1 |
+| `getMany(keys)` | 1 (`MGET`) |
+| `setMany(entries)` | one `SET` per entry |
+| `hasMany(keys)` | one `EXISTS` per key |
+| `delete(key)` | 4 (`MULTI`, `EXISTS`, `DEL`, `EXEC`) |
+| `deleteMany(keys)` | `2N + 2` for `N` keys |
+| `clear()` | one `SCAN` per page of up to 100 keys, plus one `DEL` per page that has keys |
+| `iterator()` | one `SCAN` per page of up to 100 keys, plus one `MGET` per page that has keys |
+
+`delete` and `deleteMany` check each key with `EXISTS` before the `DEL`, so the result is right for a key that has expired but was not yet removed.
 
 ## Options
 
@@ -148,9 +204,9 @@ The separator between the namespace and key.
 
 ## Methods
 
-### constructor(options?)
+### constructor(clientOrOptions?, options?)
 
-Creates a new `KeyvUpstash` instance. Give a `KeyvUpstashOptions` object or an `@upstash/redis` client.
+Creates a new `KeyvUpstash` instance. Give a `KeyvUpstashOptions` object or an `@upstash/redis` client. The optional second argument takes `namespace` and `namespaceSeparator`, for use with a client.
 
 ### .get(key)
 
@@ -162,7 +218,7 @@ Gets multiple values with one `MGET`. Returns an array of values (`undefined` fo
 
 ### .set(key, value, expires?)
 
-Stores a string value with an optional absolute `expires` timestamp (Unix ms since epoch). The key expires at that time with `PXAT`.
+Stores a string value with an optional absolute `expires` timestamp (Unix ms since epoch). The key expires at that time with `PXAT`. The time is rounded up to a whole millisecond. A time at or below zero expires the key at once, and a value that is not a finite number stores the key with no expiry.
 
 ### .setMany(entries)
 

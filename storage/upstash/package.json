@@ -1,6 +1,6 @@
 {
   "name": "@keyv/upstash",
-  "version": "6.1.0",
+  "version": "6.2.0",
   "description": "Upstash Redis storage adapter for Keyv",
   "type": "module",
   "main": "./dist/index.mjs",
@@ -60,7 +60,8 @@
     "keyv": "workspace:^"
   },
   "devDependencies": {
-    "@keyv/test-suite": "workspace:^"
+    "@keyv/test-suite": "workspace:^",
+    "@redis/client": "^6.3.0"
   },
   "tsd": {
     "directory": "test"
