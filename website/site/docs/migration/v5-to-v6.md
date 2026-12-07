@@ -46,6 +46,7 @@ Keyv v6 is the current stable release, starting with 6.1.0. This guide covers th
   - [`@keyv/redis` `keyPrefixSeparator` Is Now `namespaceSeparator`](#keyvredis-keyprefixseparator-is-now-namespaceseparator)
   - [`@keyv/redis` Matches the Namespace Literally](#keyvredis-matches-the-namespace-literally)
   - [`@keyv/redis` `connectionTimeout` Turns Off Auto-Reconnect](#keyvredis-connectiontimeout-turns-off-auto-reconnect)
+  - [`@keyv/mysql` Needs TLS or a Trusted RSA Key for `caching_sha2_password`](#keyvmysql-needs-tls-or-a-trusted-rsa-key-for-caching_sha2_password)
 - [New Features](#new-features)
   - [Keyv v6 Versioning](#keyv-v6-versioning)
   - [Keyv v5 Maintenance Mode](#keyv-v5-maintenance-mode)
@@ -654,7 +655,7 @@ v6 compresses the whole serialized entry, `expires` included, and stores the res
 
 **Data compressed by v5 can't be read by v6.** v5 compressed only the `value` field inside a JSON envelope, and v6 expects the whole entry to be compressed. Reading a v5 entry fails with a decompression error, such as `incorrect header check` from `@keyv/compress-gzip`. Keyv emits `error`, and the call returns `undefined` when a listener is attached or rejects when none is. Treat a compressed v5 store as a cache that v6 repopulates, or read the old entries with v5 and write them again with v6.
 
-**Important:** Compression and encryption only run when serialization is enabled, which is the default. With `serialization: false`, Keyv stores values as they are, without compressing them, and with an encryption adapter set, writes fail with an error instead of storing values unencrypted.
+**Important:** Compression and encryption run only when serialization is enabled, which is the default. With `serialization: false`, Keyv stores values as they are without compression, and with an encryption adapter set, both reads and writes fail with an error.
 
 **v6 usage:**
 ```javascript
@@ -690,6 +691,8 @@ These changes don't cause compile errors, and most of them don't throw. Check yo
 With `@keyv/fs`, call order starts when operations reach the shared adapter in one process.
 For each key, `get()`, `has()`, `getMany()`, and `hasMany()` see earlier writes, deletes, and namespace clears.
 Await the Keyv write before a read or an iterator that depends on it.
+
+On the directory store, a completed `clear()` also removes expiry files in `tmp/` for that namespace. A later load or sweep does not restore those entries.
 
 ---
 
@@ -860,6 +863,38 @@ const store = new KeyvRedis(
 
 ---
 
+### `@keyv/mysql` Needs TLS or a Trusted RSA Key for `caching_sha2_password`
+
+`@keyv/mysql` uses `mysql2` 3.26 or later. This release fixes GHSA-cc6q-ch5m-cffx. A server can now get a user's password only over TLS or with a key that you trust.
+
+The change applies to a user with the `caching_sha2_password` or `sha256_password` plugin, on a connection without TLS. The server sometimes asks for full authentication, for example at the first login after a restart. Then the connection fails with the error code `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`. In v5, `mysql2` got the server's RSA public key over the connection without TLS. Anyone on the network path could replace that key and recover the password.
+
+**v6 (after):**
+```javascript
+import KeyvMysql from '@keyv/mysql';
+import fs from 'node:fs';
+
+// Recommended: connect over TLS and verify the server certificate and host name
+const store = new KeyvMysql({
+  uri: 'mysql://user:pass@localhost:3306/dbname',
+  ssl: { ca: fs.readFileSync('/certs/ca.pem'), verifyIdentity: true },
+});
+
+// Or give the server's RSA public key that you trust
+const pinned = new KeyvMysql({
+  uri: 'mysql://user:pass@localhost:3306/dbname',
+  serverPublicKey: fs.readFileSync('/certs/server-public-key.pem'),
+});
+```
+
+**What this means for you:**
+- Connections over TLS or a Unix socket (`socketPath`) do not change
+- Users with `mysql_native_password` do not change
+- Otherwise, set `ssl` or `serverPublicKey`. With `ssl`, also set `verifyIdentity: true`. Without it, `mysql2` does not verify that the certificate is for the host in `uri`
+- Set `allowPublicKeyRetrieval: true` only on a network that you trust. This option brings back the v5 behavior and its risk
+
+---
+
 ## New Features
 
 ### Keyv v6 Versioning
@@ -1001,7 +1036,7 @@ type KeyvEncryptionAdapter = {
 };
 ```
 
-> **Note:** Encryption runs on the serialized string, so it only works while `serialization` is enabled, which is the default. With `serialization: false`, writes fail with an error instead of storing values unencrypted.
+> **Note:** Encryption runs on the serialized string, so it works only while `serialization` is enabled, which is the default. With `serialization: false`, reads and writes fail with an error instead of reading or storing unencrypted values.
 
 ---
 

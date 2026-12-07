@@ -1,6 +1,6 @@
 {
 	"name": "@keyv/encrypt-node",
-	"version": "6.1.0",
+	"version": "6.2.0",
 	"description": "Node.js crypto encryption adapter for Keyv",
 	"type": "module",
 	"main": "./dist/index.mjs",
@@ -54,11 +54,11 @@
 		"keyv": "workspace:^"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.3",
+		"@biomejs/biome": "^2.6.9",
 		"@keyv/test-suite": "workspace:^",
-		"@vitest/coverage-v8": "^5.0.5",
-		"rimraf": "^6.1.3",
-		"vitest": "^5.0.5"
+		"@vitest/coverage-v8": "^5.1.2",
+		"rimraf": "^6.1.4",
+		"vitest": "^5.1.2"
 	},
 	"engines": {
 		"node": ">= 22.19.0"

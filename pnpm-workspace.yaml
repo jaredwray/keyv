@@ -19,6 +19,17 @@ allowBuilds:
 minimumReleaseAge: 10080
 minimumReleaseAgeStrict: true
 minimumReleaseAgeIgnoreMissingTime: false
+# GHSA-jxvc-9hcf-fw42, GHSA-mxg9-wm8p-75g7, GHSA-cc6q-ch5m-cffx and
+# GHSA-mccj-fxgw-vqw2. mysql2 3.26.0 is the first fixed release for all four.
+# mysql2 3.26.1 adds only bug fixes and has the same dependencies.
+# mysql2 3.26.1 depends on sql-escaper ^1.10.0.
+# sql-escaper 1.10.1 keeps that line and fixes further escape bugs.
+# npm published mysql2 3.26.1 on 2026-12-03 and sql-escaper 1.10.1 on 2026-11-30.
+# minimumReleaseAge blocks both releases.
+# This list allows only these exact versions.
+minimumReleaseAgeExclude:
+  - mysql2@3.26.1
+  - sql-escaper@1.10.1
 trustPolicy: no-downgrade
 strictDepBuilds: true
 dangerouslyAllowAllBuilds: false
@@ -29,17 +40,19 @@ blockExoticSubdeps: true
 #
 # High and critical advisories. Selectors stay on the same major so callers
 # keep a compatible API. Each pin is old enough for minimumReleaseAge.
-# vitest is already a direct devDependency at ^5.0.5, which is above 3.2.6.
+# vitest is already a direct devDependency at ^5.1.2, which is above 3.2.6.
 #
 # miniflare 4 pins sharp at 0.35.2. No 4.x release depends on sharp >= 0.35.5,
 # and miniflare 5 is still prerelease, so that parent cannot be bumped.
 overrides:
-  semver@5.7.2: 7.8.5
+  semver@5.7.2: 7.8.6
   # 7.30.0 and 8.11.2 are still inside the Oct 15 advisories fixed by
   # 7.30.1 and 8.12.2. miniflare 4 pins undici at 7.28.0 exactly.
-  # >=7.30.1 resolves to 8.12.3, so the 7.x selector lifts that pin there.
-  "undici@>=7 <7.29.1": 8.12.3
+  # >=7.30.1 resolves to 8.13.1, so the 7.x selector lifts that pin there.
+  "undici@>=7 <7.29.1": 8.13.1
   "sharp@>=0.35 <0.35.5": 0.35.5
-  # GHSA-p4f5-76q4-ffq7. The lockfile resolved vite 7.3.7.
-  # This pin moves that request to the patched 7.3.8 release.
-  "vite@>=7 <7.3.8": 7.3.8
+  # GHSA-37g9-w4hg-h9qr. The lockfile resolves ws 8.21.0.
+  # happy-dom 21.0.4 allows ws 8.23.0.
+  # Each miniflare 4 release pins ws below 8.23.0.
+  # miniflare 5 is a prerelease, so the parent stays.
+  "ws@>=8 <8.23.0": 8.23.0

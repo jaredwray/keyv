@@ -44,6 +44,7 @@ Every package below is released at the same version as `keyv` from v6 on. All of
 - `keySize` is now `keyLength`.
 - The primary key is now `(namespace, id)`, and the key column is `VARBINARY`. Old tables need the migration script; see [stored-data.md](stored-data.md#postgresql-and-mysql).
 - `keyv` is now a peer dependency; install it next to the adapter.
+- The adapter uses `mysql2` 3.26 or later. A `caching_sha2_password` or `sha256_password` user on a connection without TLS can fail with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`. Look for a `KeyvMysql` call with no `ssl` and no `socketPath`. Tell the user to set `ssl`, or to set `serverPublicKey` to the server's RSA public key. Do not add `allowPublicKeyRetrieval: true` yourself: it lets anyone on the network path recover the password. Only the user can accept that risk.
 
 ## `@keyv/mongo`
 
@@ -82,6 +83,8 @@ Every package below is released at the same version as `keyv` from v6 on. All of
 With `@keyv/fs`, call order starts when operations reach the shared adapter in one process.
 For each key, `get()`, `has()`, `getMany()`, and `hasMany()` see earlier writes, deletes, and namespace clears.
 Await the Keyv write before a read or an iterator that depends on it.
+
+On the directory store, a completed `clear()` also removes expiry files in `tmp/` for that namespace. A later load or sweep does not restore those entries.
 
 ## `@keyv/bigmap`
 

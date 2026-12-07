@@ -1,6 +1,6 @@
 {
   "name": "@keyv/dynamo",
-  "version": "6.1.0",
+  "version": "6.2.0",
   "description": "DynamoDB storage adapter for Keyv",
   "type": "module",
   "main": "./dist/index.mjs",
@@ -50,9 +50,9 @@
   },
   "homepage": "https://github.com/jaredwray/keyv",
   "dependencies": {
-    "@aws-sdk/client-dynamodb": "^3.1158.0",
-    "@aws-sdk/lib-dynamodb": "^3.1158.0",
-    "hookified": "^3.1.0"
+    "@aws-sdk/client-dynamodb": "^3.1178.0",
+    "@aws-sdk/lib-dynamodb": "^3.1178.0",
+    "hookified": "^3.2.0"
   },
   "devDependencies": {
     "@keyv/test-suite": "workspace:^"

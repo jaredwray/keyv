@@ -11,6 +11,8 @@ import Keyv, {
 } from "keyv";
 import type { KeyvUriOptions, KeyvValkeyOptions } from "./types.js";
 
+const CLEAR_BATCH_SIZE = 1000;
+
 /**
  * Valkey storage adapter for Keyv. Supports both standalone and cluster modes
  * using iovalkey as the underlying client. Implements the {@link KeyvStorageAdapter}
@@ -38,7 +40,7 @@ export class KeyvValkey extends Hookified implements KeyvStorageAdapter {
 	/**
 	 * Whether to use Redis/Valkey sets for tracking namespaced keys.
 	 * When true, keys are tracked in a set for efficient `clear()` operations.
-	 * When false, `clear()` uses pattern-based key scanning with the `KEYS` command.
+	 * When false, `clear()` uses cursor-based `SCAN` with the namespace pattern.
 	 * @default false
 	 */
 	private _useSets = false;
@@ -535,9 +537,9 @@ export class KeyvValkey extends Hookified implements KeyvStorageAdapter {
 	 * and removes them along with the set itself using `UNLINK` and `SREM`. The keys are
 	 * unlinked before and after they leave the set, so a key that a concurrent `set()` writes
 	 * meanwhile is never left stored but untracked.
-	 * When `useSets` is disabled, uses the `KEYS` command with the pattern from
+	 * When `useSets` is disabled, uses cursor-based `SCAN` with the pattern from
 	 * {@link getKeyPattern} (`namespace:<namespace>::*`, glob metacharacters escaped)
-	 * to find and remove all keys in this namespace. A namespace that merely shares
+	 * to find and remove all keys in this namespace in chunked `UNLINK` batches. A namespace that merely shares
 	 * a prefix (for example `users` vs `users-archive`) is never touched. One that
 	 * extends this namespace with the separator (`users::archive`) is cleared too,
 	 * because a pattern cannot tell it apart from a key that contains the separator, so keep
@@ -575,10 +577,23 @@ export class KeyvValkey extends Hookified implements KeyvStorageAdapter {
 				}
 			}
 		} else {
+			const match = this.getKeyPattern();
 			await Promise.all(
 				this.getNodes().map(async (node) => {
-					const keys: string[] = await node.keys(this.getKeyPattern());
-					await this.unlinkKeys(keys);
+					let cursor = "0";
+					do {
+						const [nextCursor, keys] = await node.scan(
+							cursor,
+							"MATCH",
+							match,
+							"COUNT",
+							CLEAR_BATCH_SIZE,
+						);
+						cursor = nextCursor;
+						if (keys.length > 0) {
+							await this.unlinkKeys(keys);
+						}
+					} while (cursor !== "0");
 				}),
 			);
 		}
@@ -711,13 +726,13 @@ export class KeyvValkey extends Hookified implements KeyvStorageAdapter {
 	}
 
 	/**
-	 * Builds the `KEYS` / `SCAN MATCH` pattern that selects every data key in the current
+	 * Builds the `SCAN MATCH` pattern that selects every data key in the current
 	 * namespace. Glob metacharacters in the prefix and separator (`*`, `?`, `[`, `]`, `\`) are
 	 * escaped so they are matched literally, and the separator is part of the pattern so a
 	 * namespace that merely shares a prefix (for example `users` vs `users-archive`) is never
 	 * selected. A namespace that extends this one with the separator (`users::archive`) cannot be
-	 * told apart from a key containing the separator. `iterator()` uses this pattern with or
-	 * without `useSets`. With no prefix this matches every key in the database.
+	 * told apart from a key containing the separator. `clear()` (with `useSets: false`) and
+	 * `iterator()` use this pattern. With no prefix this matches every key in the database.
 	 * @returns {string} The glob pattern, e.g. `"namespace:myns::*"`, or `"*"` with no prefix.
 	 */
 	private getKeyPattern(): string {
@@ -742,7 +757,7 @@ export class KeyvValkey extends Hookified implements KeyvStorageAdapter {
 
 	/**
 	 * Returns the clients that together hold every key: each master node in cluster mode, or the
-	 * one client in standalone mode. `KEYS` and `SCAN` only see the node they run on.
+	 * one client in standalone mode. `SCAN` only sees the node it runs on.
 	 * @returns {Valkey[]} The clients to search.
 	 */
 	private getNodes(): Valkey[] {
@@ -769,15 +784,15 @@ export class KeyvValkey extends Hookified implements KeyvStorageAdapter {
 	}
 
 	/**
-	 * Removes full key names with `UNLINK`, one command per hash slot in cluster mode.
+	 * Removes full key names with chunked `UNLINK` batches, grouped by hash slot in cluster mode.
 	 * @param {string[]} keys - The full key names.
 	 * @returns {Promise<void>}
 	 */
 	private async unlinkKeys(keys: string[]): Promise<void> {
 		await Promise.all(
 			Array.from(this.getSlotMap(keys).values(), async (slotKeys) => {
-				if (slotKeys.length > 0) {
-					await this._client.unlink(slotKeys);
+				for (let i = 0; i < slotKeys.length; i += CLEAR_BATCH_SIZE) {
+					await this._client.unlink(slotKeys.slice(i, i + CLEAR_BATCH_SIZE));
 				}
 			}),
 		);

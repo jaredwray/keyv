@@ -1,6 +1,6 @@
 {
 	"name": "@keyv/sqlite",
-	"version": "6.1.0",
+	"version": "6.2.0",
 	"description": "SQLite storage adapter for Keyv",
 	"type": "module",
 	"main": "./dist/index.mjs",
@@ -52,8 +52,8 @@
 	},
 	"homepage": "https://github.com/jaredwray/keyv",
 	"dependencies": {
-		"better-sqlite3": "^13.0.3",
-		"hookified": "^3.1.0"
+		"better-sqlite3": "^13.2.0",
+		"hookified": "^3.2.0"
 	},
 	"peerDependencies": {
 		"keyv": "workspace:^"

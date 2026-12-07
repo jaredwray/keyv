@@ -1,7 +1,8 @@
 {
 	"name": "@keyv/fs",
-	"version": "6.1.0",
+	"version": "6.2.0",
 	"description": "Filesystem storage adapter for Keyv",
+	"private": true,
 	"type": "module",
 	"main": "./dist/index.mjs",
 	"module": "./dist/index.mjs",
@@ -54,7 +55,7 @@
 	},
 	"homepage": "https://github.com/jaredwray/keyv",
 	"dependencies": {
-		"hookified": "^3.1.0"
+		"hookified": "^3.2.0"
 	},
 	"devDependencies": {
 		"@keyv/test-suite": "workspace:^",

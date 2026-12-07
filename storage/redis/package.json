@@ -1,6 +1,6 @@
 {
 	"name": "@keyv/redis",
-	"version": "6.1.0",
+	"version": "6.2.0",
 	"description": "Redis storage adapter for Keyv",
 	"type": "module",
 	"main": "./dist/index.mjs",
@@ -52,9 +52,9 @@
 	},
 	"homepage": "https://github.com/jaredwray/keyv",
 	"dependencies": {
-		"@redis/client": "^6.3.0",
+		"@redis/client": "^6.4.0",
 		"cluster-key-slot": "^1.1.2",
-		"hookified": "^3.1.0"
+		"hookified": "^3.2.0"
 	},
 	"peerDependencies": {
 		"keyv": "workspace:^"

@@ -1,6 +1,6 @@
 {
 	"name": "@keyv/mongo",
-	"version": "6.1.0",
+	"version": "6.2.0",
 	"description": "MongoDB storage adapter for Keyv",
 	"type": "module",
 	"main": "./dist/index.mjs",
@@ -50,17 +50,17 @@
 	},
 	"homepage": "https://github.com/jaredwray/keyv",
 	"dependencies": {
-		"hookified": "^3.1.0",
-		"mongodb": "^7.8.0"
+		"hookified": "^3.2.0",
+		"mongodb": "^7.9.1"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.3",
+		"@biomejs/biome": "^2.6.9",
 		"@faker-js/faker": "^10.6.0",
 		"@keyv/test-suite": "workspace:^",
-		"@vitest/coverage-v8": "^5.0.5",
-		"rimraf": "^6.1.3",
+		"@vitest/coverage-v8": "^5.1.2",
+		"rimraf": "^6.1.4",
 		"tsd": "^0.33.0",
-		"vitest": "^5.0.5"
+		"vitest": "^5.1.2"
 	},
 	"peerDependencies": {
 		"keyv": "workspace:^"

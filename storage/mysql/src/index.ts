@@ -1243,6 +1243,7 @@ export class KeyvMysql extends Hookified implements KeyvStorageAdapter {
 	 */
 	private generateMySqlOptions(options: KeyvMysqlOptions): PoolOptions {
 		const connectionOptionsKeys: Array<keyof PoolOptions> = [
+			"allowPublicKeyRetrieval",
 			"authPlugins",
 			"authSwitchHandler",
 			"bigNumberStrings",
@@ -1284,6 +1285,7 @@ export class KeyvMysql extends Hookified implements KeyvStorageAdapter {
 			"resetOnRelease",
 			"queryFormat",
 			"rowsAsArray",
+			"serverPublicKey",
 			"socketPath",
 			"ssl",
 			"stream",
