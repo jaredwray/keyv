@@ -899,7 +899,7 @@ You can connect in three ways:
 
 Each method can use the public IP address or the private IP address of the instance:
 
-- **Public IP.** The Connector and the Auth Proxy use IAM to authorize the connection, so you do not add your client to the authorized networks of the instance. A direct connection must come from an address in the authorized networks. Encrypt it as [SSL for direct connections](#ssl-for-direct-connections) shows.
+- **Public IP.** The Connector and the Auth Proxy use IAM to authorize the connection. You do not add your client to the authorized networks of the instance. A direct connection must come from an address in the authorized networks. Encrypt it as [SSL for direct connections](#ssl-for-direct-connections) shows.
 - **Private IP.** The application must be in the VPC network of the instance. On Cloud Run, send traffic to the VPC network with Direct VPC egress or a Serverless VPC Access connector. On GKE, use a VPC-native cluster in the same VPC network. Set `ipType: 'PRIVATE'` on the Connector, or start the Auth Proxy with `--private-ip`.
 
 Google recommends the Connector or the Auth Proxy for public IP and for private IP, because they encrypt the connection and use IAM for authorization.
@@ -1145,7 +1145,9 @@ On GKE:
 
 ## Schema, table, and expired rows
 
-When the adapter connects, it creates its schema, table, and indexes. For a schema other than `public`, it runs `CREATE SCHEMA IF NOT EXISTS` each time a store starts, so the database user needs the `CREATE` privilege on the database. PostgreSQL checks this privilege also when the schema exists. The owner of the database has this privilege. An IAM database user gets it only when you grant it. Set `schema` to a name such as `keyv`, so that the Keyv table stays apart from the tables of your application. `table` defaults to `keyv`.
+When the adapter connects, it creates its schema, table, and indexes. Set `schema` to a name such as `keyv`, so that the Keyv table stays apart from the tables of your application. `table` defaults to `keyv`.
+
+For a schema other than `public`, each new store runs `CREATE SCHEMA IF NOT EXISTS`. Thus the database user needs the `CREATE` privilege on the database. PostgreSQL checks this privilege also when the schema exists. The owner of the database has this privilege. An IAM database user gets it only when you grant it.
 
 The adapter deletes an expired row when `get`, `getMany`, `has`, or `hasMany` reads it. To delete expired rows that no client reads again, call `clearExpired()` or set `clearExpiredInterval`:
 
