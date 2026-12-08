@@ -49,6 +49,7 @@ Requires Postgres 9.5 or newer for `ON CONFLICT` support to allow performant ups
 - [Amazon RDS for PostgreSQL](#amazon-rds-for-postgresql)
 - [Supabase](#supabase)
 - [Prisma Postgres](#prisma-postgres)
+- [Google Cloud SQL for PostgreSQL](#google-cloud-sql-for-postgresql)
 - [Testing](#testing)
 - [License](#license)
 
@@ -881,6 +882,287 @@ Each run is one `DELETE` statement, so it works on the direct host and on the po
 ## Unlogged tables
 
 Prisma Postgres creates an unlogged table when you set `useUnloggedTable: true`. Do not set this option unless you can lose all entries at the same time. Postgres empties an unlogged table after a crash or an unclean shutdown, and on a managed host you do not control when the server starts again. See [`useUnloggedTable` on a managed host](#useunloggedtable-on-a-managed-host).
+
+# Google Cloud SQL for PostgreSQL
+
+`@keyv/postgres` connects to [Cloud SQL for PostgreSQL](https://cloud.google.com/sql/docs/postgres) with the same `pg` pool that it uses for any PostgreSQL server. The adapter passes `uri` to `pg` as its `connectionString` and passes `ssl` to `pg` unchanged. It passes options that it does not know, such as `max` and `stream`, to `pg.Pool`. `createKeyv` accepts the same options. Google's [Connect to Cloud SQL for PostgreSQL](https://cloud.google.com/sql/docs/postgres/connect-overview) guide is the reference for the provider details below.
+
+## Connection paths
+
+You can connect in three ways:
+
+| Method | How `pg` connects | Encryption | Database login |
+| --- | --- | --- | --- |
+| Cloud SQL Node.js Connector | Through a `stream` function in the pool options | The Connector | Password or automatic IAM |
+| Cloud SQL Auth Proxy | To a local TCP port or Unix socket | The proxy | Password or automatic IAM |
+| Direct connection | To the IP address of the instance | The `ssl` option | Password |
+
+Each method can use the public IP address or the private IP address of the instance:
+
+- **Public IP.** The Connector and the Auth Proxy use IAM to authorize the connection. You do not add your client to the authorized networks of the instance. A direct connection must come from an address in the authorized networks. Encrypt it as [SSL for direct connections](#ssl-for-direct-connections) shows.
+- **Private IP.** The application must be in the VPC network of the instance. On Cloud Run, send traffic to the VPC network with Direct VPC egress or a Serverless VPC Access connector. On GKE, use a VPC-native cluster in the same VPC network. Set `ipType: 'PRIVATE'` on the Connector, or start the Auth Proxy with `--private-ip`.
+
+Google recommends the Connector or the Auth Proxy for public IP and for private IP, because they encrypt the connection and use IAM for authorization.
+
+## The user, password, and database go in `uri`
+
+`pg` applies the values from `uri` over the other pool options. Thus the `user`, `password`, `database`, `host`, and `port` options have no effect, because the values from `uri` replace them. This is also true for the default `uri`, `postgresql://localhost:5432`: without a `uri`, `pg` logs in as the `PGUSER` environment variable or the operating system user.
+
+Put the user, password, and database name in `uri`. Percent-encode the user and the password:
+
+```js
+const user = encodeURIComponent(process.env.DB_USER);
+const password = encodeURIComponent(process.env.DB_PASS);
+const uri = `postgresql://${user}:${password}@localhost/${process.env.DB_NAME}`;
+```
+
+## Cloud SQL Node.js Connector
+
+The [Cloud SQL Node.js Connector](https://github.com/GoogleCloudPlatform/cloud-sql-nodejs-connector) gets a short-lived client certificate from the Cloud SQL Admin API and opens a TLS 1.3 connection to the instance. You do not configure authorized networks or SSL. Install it with the adapter:
+
+```shell
+npm install --save keyv @keyv/postgres @google-cloud/cloud-sql-connector
+```
+
+Give the result of `connector.getOptions()` to `KeyvPostgres`:
+
+```js
+import { Connector } from '@google-cloud/cloud-sql-connector';
+import Keyv from 'keyv';
+import KeyvPostgres from '@keyv/postgres';
+
+const connector = new Connector();
+const clientOpts = await connector.getOptions({
+  instanceConnectionName: process.env.INSTANCE_CONNECTION_NAME, // 'my-project:us-central1:my-instance'
+  ipType: 'PUBLIC',
+});
+
+const user = encodeURIComponent(process.env.DB_USER);
+const password = encodeURIComponent(process.env.DB_PASS);
+
+const keyv = new Keyv({
+  store: new KeyvPostgres({
+    uri: `postgresql://${user}:${password}@localhost/${process.env.DB_NAME}`,
+    schema: 'keyv',
+    max: 5,
+    ...clientOpts,
+  }),
+});
+```
+
+- `getOptions()` returns `{ stream }`. `stream` is a function that opens an encrypted connection to the instance. The adapter passes it to `pg.Pool`, and `pg` calls it for each new connection. Thus `pg` does not use the host and port in `uri`, and `localhost` is only a placeholder.
+- `ipType` is `'PUBLIC'` (the default), `'PRIVATE'`, or `'PSC'` (Private Service Connect). In TypeScript, you can use the `IpAddressTypes` enum.
+- The Connector reads Application Default Credentials. Give their principal the Cloud SQL Client role (`roles/cloudsql.client`). Enable the Cloud SQL Admin API in the project.
+- The adapter does not share a `pg.Pool` when the options contain a function. Each `KeyvPostgres` instance with `stream` has its own pool of up to `max` connections. Create the store one time for each process, not for each request.
+
+The Connector encrypts the connection and verifies the server certificate. Thus `pg` must not start a second TLS session on that connection:
+
+- Do not set `ssl`.
+- Do not add `sslmode` to `uri`.
+- Do not set the `PGSSLMODE` environment variable.
+
+### Automatic IAM database authentication
+
+With `authType: 'IAM'`, the Connector logs in as an IAM principal, and you do not use a database password:
+
+```js
+import { AuthTypes, Connector, IpAddressTypes } from '@google-cloud/cloud-sql-connector';
+
+const connector = new Connector();
+const clientOpts = await connector.getOptions({
+  instanceConnectionName: process.env.INSTANCE_CONNECTION_NAME,
+  ipType: IpAddressTypes.PRIVATE,
+  authType: AuthTypes.IAM,
+});
+
+// The service account keyv-sa@my-project.iam.gserviceaccount.com logs in as keyv-sa@my-project.iam
+const user = encodeURIComponent('keyv-sa@my-project.iam');
+
+const keyv = new Keyv({
+  store: new KeyvPostgres({
+    uri: `postgresql://${user}@localhost/${process.env.DB_NAME}`,
+    schema: 'keyv',
+    ...clientOpts,
+  }),
+});
+```
+
+- For a service account, the database user name is the email address of the service account without `.gserviceaccount.com`. For a user account, it is the full email address. Percent-encode the `@` in `uri`.
+- Do not put a password in `uri`. The Connector gets an access token from Application Default Credentials. The principal of those credentials must be the database user in `uri`.
+
+To set up the instance and the principal:
+
+1. Set the `cloudsql.iam_authentication` database flag to `on`. See [Configure instances for IAM database authentication](https://cloud.google.com/sql/docs/postgres/create-edit-iam-instances).
+2. Add the principal as a database user: `gcloud sql users create keyv-sa@my-project.iam --instance=INSTANCE --type=cloud_iam_service_account`. For a user account, use `--type=cloud_iam_user` and the full email address.
+3. Give the principal the Cloud SQL Client (`roles/cloudsql.client`) and Cloud SQL Instance User (`roles/cloudsql.instanceUser`) roles.
+4. Grant database privileges. A new IAM database user has no privileges on a database. To let the adapter create the `keyv` schema, connect as `postgres` and run `GRANT CREATE ON DATABASE mydb TO "keyv-sa@my-project.iam";`.
+
+### Shutdown
+
+Disconnect the store before you close the Connector:
+
+```js
+await keyv.disconnect();
+connector.close();
+```
+
+`keyv.disconnect()` closes the `pg.Pool` of the store. `connector.close()` stops the certificate refresh of the Connector and destroys its sockets.
+
+## Cloud SQL Auth Proxy
+
+The [Cloud SQL Auth Proxy](https://cloud.google.com/sql/docs/postgres/sql-proxy) is a separate process. It listens on a local TCP port or a Unix socket and opens an encrypted connection to the instance. Run it next to your application, for example as a sidecar container. The adapter connects to the proxy with a regular `uri`. Do not set `ssl`. The connection from the application to the proxy stays on the host or in the pod, and the proxy encrypts the connection to Cloud SQL.
+
+With a TCP port:
+
+```shell
+./cloud-sql-proxy --port 5432 my-project:us-central1:my-instance
+```
+
+```js
+const keyv = new Keyv({
+  store: new KeyvPostgres({ uri: 'postgresql://user:pass@127.0.0.1:5432/dbname', schema: 'keyv' }),
+});
+```
+
+With a Unix socket:
+
+```shell
+./cloud-sql-proxy --unix-socket /cloudsql my-project:us-central1:my-instance
+```
+
+```js
+const keyv = new Keyv({
+  store: new KeyvPostgres({
+    uri: 'postgresql://user:pass@localhost/dbname?host=/cloudsql/my-project:us-central1:my-instance',
+    schema: 'keyv',
+  }),
+});
+```
+
+- The `host` query parameter replaces the host of the URI. `pg` adds `/.s.PGSQL.5432` to the directory.
+- The built-in Cloud SQL connection of Cloud Run (`--add-cloudsql-instances`) supplies the same socket at `/cloudsql/INSTANCE_CONNECTION_NAME`, so the same `uri` works there. That connection does not support `--auto-iam-authn`.
+- Add `--private-ip` to connect to the private IP address of the instance.
+- Add `--auto-iam-authn` for automatic IAM database authentication. Then put the IAM database user in `uri` without a password, as in [Automatic IAM database authentication](#automatic-iam-database-authentication). The proxy must run as that principal.
+
+## SSL for direct connections
+
+This section applies only when `pg` connects to the IP address of the instance. The Connector and the Auth Proxy encrypt the connection themselves.
+
+Require SSL on the instance. The default SSL mode, `ALLOW_UNENCRYPTED_AND_ENCRYPTED`, also accepts connections that are not encrypted:
+
+```shell
+gcloud sql instances patch INSTANCE --ssl-mode=ENCRYPTED_ONLY
+```
+
+Use `ENCRYPTED_ONLY` or `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` when clients connect directly over public IP, and also over private IP. `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` also requires a client certificate. With that mode, add the client certificate and its key to `ssl` as `cert` and `key`. The Connector and the Auth Proxy work with all three modes.
+
+Download the server CA certificate of the instance:
+
+```shell
+gcloud sql instances describe INSTANCE --format="value(serverCaCert.cert)" > server-ca.pem
+```
+
+How you verify the server depends on the server CA mode of the instance. To see the mode, run `gcloud sql instances describe INSTANCE --format="value(settings.ipConfiguration.serverCaMode)"`.
+
+**Per-instance CA (`GOOGLE_MANAGED_INTERNAL_CA`).** The server certificate has `PROJECT_ID:INSTANCE_ID` in its subject CN, and it does not have the IP address of the instance. Node.js checks the hostname by default, so `ssl: { ca }` and `?sslmode=verify-full` fail with `Hostname/IP does not match certificate's altnames`. Each instance has its own CA, so a certificate that this CA signed identifies the instance. Replace the hostname check with a CN check, as the Connector does:
+
+```js
+import fs from 'node:fs';
+
+const expectedCN = 'my-project:my-instance'; // PROJECT_ID:INSTANCE_ID
+
+const keyv = new Keyv({
+  store: new KeyvPostgres({
+    uri: `postgresql://${user}:${password}@203.0.113.10:5432/${process.env.DB_NAME}`,
+    schema: 'keyv',
+    ssl: {
+      ca: fs.readFileSync('/path/to/server-ca.pem').toString(),
+      checkServerIdentity: (host, cert) =>
+        cert.subject?.CN === expectedCN
+          ? undefined
+          : new Error(`Unexpected Cloud SQL server certificate CN: ${cert.subject?.CN}`),
+    },
+  }),
+});
+```
+
+`rejectUnauthorized` stays `true`, so Node.js verifies the CA before it calls `checkServerIdentity`.
+
+**Shared CA (`GOOGLE_MANAGED_CAS_CA`) or customer-managed CA (`CUSTOMER_MANAGED_CAS_CA`).** The server certificate has the DNS name of the instance in its SAN. Get the name from the `dnsNames` field of `gcloud sql instances describe INSTANCE`, and add a DNS record for it. Connect to that name with `ssl: { ca }` or with `?sslmode=verify-full&sslrootcert=/path/to/server-ca.pem`, and keep the default hostname check. Other instances use the same CA, so only the hostname identifies your instance.
+
+Don't use these settings for Cloud SQL in production:
+
+- `ssl: true` and `?sslmode=require` check the certificate only against Node.js's built-in CAs. Verification fails because the Cloud SQL CAs aren't among them. `pg` 8 treats `require` as `verify-full`.
+- `ssl: { rejectUnauthorized: false }` connects, but it accepts any certificate.
+
+When the URI has SSL parameters, `pg` ignores the `ssl` option. See [Configuring TLS in the URI](#configuring-tls-in-the-uri).
+
+## Pool size and connection limits
+
+Each `pg` connection uses one connection slot on the instance. The `max_connections` database flag sets the limit. Its default value depends on the memory of the instance:
+
+| Instance memory | Default `max_connections` |
+| --- | --- |
+| Tiny, about 0.5 GB | 25 |
+| Small, about 1.7 GB | 50 |
+| 3.75 GB to less than 6 GB | 100 |
+| 6 GB to less than 7.5 GB | 200 |
+| 7.5 GB to less than 15 GB | 400 |
+| 15 GB to less than 30 GB | 500 |
+| 30 GB to less than 60 GB | 600 |
+| 60 GB to less than 120 GB | 800 |
+| 120 GB or more | 1,000 |
+
+Google lists these values in [Configure database flags](https://cloud.google.com/sql/docs/postgres/flags). Run `SHOW max_connections;` to see the value of your instance.
+
+Make the pools small enough to stay below that limit:
+
+- `max` sets the size of the `pg.Pool` of one store. The `pg` default is 10.
+- The number of connections can increase to (application instances) × (stores in each instance) × `max`. On Cloud Run, the number of application instances can increase to the `--max-instances` value of the service.
+- The concurrency of a Cloud Run instance (default 80) does not add connections. It sets how many requests share the pool of one instance. If `max` is smaller than the concurrency, requests wait for a free connection. Keyv statements are short, so a small `max` such as 5 is usually sufficient.
+- With the built-in Cloud SQL connection of Cloud Run, each Cloud Run instance can open no more than 100 connections to the database.
+- Keep some connections free for other clients, migrations, and administration.
+
+For example, a Cloud Run service with `--max-instances=40` and one store with `max: 5` can open 200 connections. That fits in the limit of 400 on an instance with 7.5 GB of memory. The adapter also passes other `pg.Pool` options, such as `idleTimeoutMillis` and `connectionTimeoutMillis`, to `pg`.
+
+## Cloud Run and GKE
+
+On Cloud Run:
+
+- Run the service as a dedicated service account. Give it the Cloud SQL Client role (`roles/cloudsql.client`).
+- For automatic IAM database authentication, also give the service account the Cloud SQL Instance User role (`roles/cloudsql.instanceUser`), and use it as the database user.
+- The Connector gets the credentials of the service account from Application Default Credentials. You do not need a key file.
+- For private IP, configure Direct VPC egress or a Serverless VPC Access connector on the service, and set `ipType: 'PRIVATE'`.
+- Create the `Connector` and the store one time at module scope, not for each request.
+
+On GKE:
+
+- Use [Workload Identity Federation for GKE](https://cloud.google.com/kubernetes-engine/docs/how-to/workload-identity) to give the pod an IAM identity. Give the Kubernetes service account the `roles/iam.workloadIdentityUser` role on an IAM service account, and add the `iam.gke.io/gcp-service-account` annotation to the Kubernetes service account.
+- Give the IAM service account `roles/cloudsql.client`. For automatic IAM database authentication, also give it `roles/cloudsql.instanceUser`.
+- Use the Connector in the application, or run the Auth Proxy as a sidecar container and connect to `127.0.0.1`.
+- For private IP, use a VPC-native cluster in the VPC network of the instance.
+- When the pod gets `SIGTERM`, call `keyv.disconnect()` and then `connector.close()`.
+
+## Schema, table, and expired rows
+
+When the adapter connects, it creates its schema, table, and indexes. Set `schema` to a name such as `keyv`, so that the Keyv table stays apart from the tables of your application. `table` defaults to `keyv`.
+
+For a schema other than `public`, each new store runs `CREATE SCHEMA IF NOT EXISTS`. Thus the database user needs the `CREATE` privilege on the database. PostgreSQL checks this privilege also when the schema exists. The owner of the database has this privilege. An IAM database user gets it only when you grant it.
+
+The adapter deletes an expired row when `get`, `getMany`, `has`, or `hasMany` reads it. To delete expired rows that no client reads again, call `clearExpired()` or set `clearExpiredInterval`:
+
+```js
+const keyv = new Keyv({
+  store: new KeyvPostgres({
+    uri,
+    schema: 'keyv',
+    clearExpiredInterval: 60 * 60 * 1000, // one hour
+    ...clientOpts,
+  }),
+});
+```
+
+Each application instance with this option runs its own timer. With many Cloud Run instances, use a long interval. See [Expired entries and `clearExpiredInterval`](#expired-entries-and-clearexpiredinterval) for more data. Do not set `useUnloggedTable: true` unless you can lose all entries at the same time. See [`useUnloggedTable` on a managed host](#useunloggedtable-on-a-managed-host).
 
 # Testing
 
