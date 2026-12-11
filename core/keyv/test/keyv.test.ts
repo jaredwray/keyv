@@ -28,6 +28,17 @@ describe("constructor", () => {
 		expect(keyv.store).toBeInstanceOf(KeyvMemoryAdapter);
 	});
 
+	test("defaults to KeyvMemoryAdapter and applies namespace when store is falsy", async () => {
+		for (const store of [false, ""]) {
+			const keyv = new Keyv({ store, namespace: "users" });
+			expect(keyv.store).toBeInstanceOf(KeyvMemoryAdapter);
+			expect(keyv.namespace).toBe("users");
+			expect(keyv.store.namespace).toBe("users");
+			await keyv.set("foo", "bar");
+			expect((keyv.store as KeyvMemoryAdapter).store.has("users::foo")).toBe(true);
+		}
+	});
+
 	test("accepts storage adapters via options, as first arg, or with additional options", async () => {
 		const store1 = new Map();
 		const keyv1 = new Keyv<string>({ store: store1 });

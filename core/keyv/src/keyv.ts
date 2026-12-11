@@ -79,7 +79,7 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 		this.initNamespace(mergedOptions.namespace);
 		this.initStats(mergedOptions);
 
-		this.setStore(mergedOptions.store ?? new KeyvMemoryAdapter(new Map()));
+		this.setStore(mergedOptions.store || new KeyvMemoryAdapter(new Map()));
 
 		this.setTtl(mergedOptions.ttl);
 		this._checkExpired = mergedOptions.checkExpired ?? true;
