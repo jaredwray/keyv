@@ -79,9 +79,7 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 		this.initNamespace(mergedOptions.namespace);
 		this.initStats(mergedOptions);
 
-		if (mergedOptions.store) {
-			this.setStore(mergedOptions.store);
-		}
+		this.setStore(mergedOptions.store || new KeyvMemoryAdapter(new Map()));
 
 		this.setTtl(mergedOptions.ttl);
 		this._checkExpired = mergedOptions.checkExpired ?? true;
@@ -108,7 +106,7 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	/**
 	 * The underlying storage adapter. Defaults to an in-memory {@link Map}.
 	 */
-	private _store: KeyvStorageAdapter = new KeyvMemoryAdapter(new Map());
+	private _store!: KeyvStorageAdapter;
 
 	/**
 	 * Pluggable serialization adapter with `stringify` and `parse` methods.
