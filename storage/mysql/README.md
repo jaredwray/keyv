@@ -48,6 +48,14 @@ MySQL/MariaDB storage adapter for [Keyv](https://github.com/jaredwray/keyv).
   - [Vitess and PlanetScale limits](#vitess-and-planetscale-limits)
   - [Example](#example)
   - [Troubleshooting](#troubleshooting)
+- [Google Cloud SQL for MySQL](#google-cloud-sql-for-mysql)
+  - [Connection paths](#connection-paths)
+  - [Cloud SQL Node.js Connector](#cloud-sql-nodejs-connector)
+  - [Cloud SQL Auth Proxy](#cloud-sql-auth-proxy)
+  - [SSL for direct connections](#ssl-for-direct-connections)
+  - [Pool size and connection limits](#pool-size-and-connection-limits)
+  - [Cloud Run and GKE](#cloud-run-and-gke)
+  - [Table, privileges, and expired rows](#table-privileges-and-expired-rows)
 - [License](#license)
 
 ## Install
@@ -722,6 +730,284 @@ Use an Admin password for a branch that accepts DDL. See [Branches, safe migrati
 - **The table is not created.** The error `DDL command denied to user` means that the password role cannot change the schema. Use an Admin password. The error `direct DDL is disabled` ([Branching](https://planetscale.com/docs/vitess/schema-changes/branching)) or `Data Definition Language is not supported on branches with safe migrations enabled.` ([error reference](https://planetscale.com/docs/vitess/troubleshooting/errors)) means that safe migrations are on for the branch. A table from a deploy request does not prevent this error. See [Branches, safe migrations, and the table](#branches-safe-migrations-and-the-table).
 - **`Row count exceeded 100000`.** A `clear()` or expiration `DELETE` matched more than 100,000 rows. See [Vitess and PlanetScale limits](#vitess-and-planetscale-limits).
 - **`transaction pool connection limit exceeded`.** Decrease `connectionLimit` or the number of processes. You can also use a larger cluster size. See [Connection pooling and limits](#connection-pooling-and-limits).
+
+## Google Cloud SQL for MySQL
+
+`@keyv/mysql` connects to [Cloud SQL for MySQL](https://cloud.google.com/sql/docs/mysql) with the same `mysql2` pool that it uses for other MySQL servers. The adapter reads the user, password, host, port, and database from `uri`. It ignores the query string. It gives the `mysql2` pool options that it knows, such as `stream`, `ssl`, `socketPath`, `connectionLimit`, and `allowPublicKeyRetrieval`, to `mysql2` without changes. An option that you set replaces the value from `uri`. `createKeyv` accepts the same options. Google's [Connect to Cloud SQL for MySQL](https://cloud.google.com/sql/docs/mysql/connect-overview) guide is the reference for the provider details below.
+
+### Connection paths
+
+You can connect in three ways:
+
+| Method | How `mysql2` connects | Encryption | Database login |
+| --- | --- | --- | --- |
+| Cloud SQL Node.js Connector | Through the `stream` option | The Connector | Password or automatic IAM |
+| Cloud SQL Auth Proxy | To a local TCP port or Unix socket | The proxy | Password or automatic IAM |
+| Direct connection | To the IP address or DNS name of the instance | The `ssl` option | Password |
+
+Each method can use the public IP address or the private IP address of the instance:
+
+- **Public IP.** The Connector and the Auth Proxy use IAM to authorize the connection. You do not add your client to the authorized networks of the instance. A direct connection must come from an address in the authorized networks. Google recommends the Connector or the Auth Proxy for public IP.
+- **Private IP.** The application must be in the VPC network of the instance. On Cloud Run, send traffic to the VPC network with Direct VPC egress or a Serverless VPC Access connector. On GKE, use a VPC-native cluster in the same VPC network. Set `ipType: IpAddressTypes.PRIVATE` on the Connector, or start the Auth Proxy with `--private-ip`. For private IP, the general recommendation of Google is a direct connection with SSL enforced. See [SSL for direct connections](#ssl-for-direct-connections).
+
+### Cloud SQL Node.js Connector
+
+The [Cloud SQL Node.js Connector](https://github.com/GoogleCloudPlatform/cloud-sql-nodejs-connector) gets a short-lived client certificate from the Cloud SQL Admin API and opens a TLS 1.3 connection to port 3307 of the instance. You do not configure authorized networks or SSL. Install it with the adapter:
+
+```shell
+npm install --save keyv @keyv/mysql @google-cloud/cloud-sql-connector
+```
+
+Give the result of `connector.getOptions()` to `KeyvMysql`:
+
+```js
+import { Connector, IpAddressTypes } from '@google-cloud/cloud-sql-connector';
+import Keyv from 'keyv';
+import KeyvMysql from '@keyv/mysql';
+
+const connector = new Connector();
+const clientOpts = await connector.getOptions({
+	instanceConnectionName: process.env.INSTANCE_CONNECTION_NAME, // 'my-project:us-central1:my-instance'
+	ipType: IpAddressTypes.PUBLIC,
+});
+
+const user = encodeURIComponent(process.env.DB_USER);
+const password = encodeURIComponent(process.env.DB_PASS);
+
+const keyv = new Keyv({
+	store: new KeyvMysql({
+		uri: `mysql://${user}:${password}@localhost/${process.env.DB_NAME}`,
+		table: 'keyv_cache',
+		connectionLimit: 5,
+		allowPublicKeyRetrieval: true,
+		...clientOpts,
+	}),
+});
+```
+
+- `getOptions()` returns `{ stream }`. `stream` is a function that opens an encrypted connection to the instance. The adapter gives it to `mysql2`, and `mysql2` calls it for each new pool connection. Thus `mysql2` does not use the host and port in `uri`, and `localhost` is only a placeholder.
+- `ipType` is `IpAddressTypes.PUBLIC` (the default), `IpAddressTypes.PRIVATE`, or `IpAddressTypes.PSC` (Private Service Connect). JavaScript also accepts the strings `'PUBLIC'`, `'PRIVATE'`, and `'PSC'`. TypeScript accepts only the enum.
+- The Connector reads Application Default Credentials. Give their principal the Cloud SQL Client role (`roles/cloudsql.client`). Enable the Cloud SQL Admin API in the project. If a firewall controls egress, allow TCP to port 443 for the Admin API and to port 3307 of the instance.
+- Do not set `ssl`. The Connector encrypts the connection and verifies the server certificate.
+- Each `KeyvMysql` instance has its own pool of up to `connectionLimit` connections. Create the store one time for each process, not for each request.
+
+`allowPublicKeyRetrieval: true` is necessary for users with the `caching_sha2_password` plugin. Cloud SQL for MySQL 8.4 creates new users with this plugin. `mysql2` thinks that a connection is encrypted only when you set `ssl` or `socketPath`. Thus, when the server asks for full authentication on a Connector connection, `mysql2` asks for the RSA public key of the server. Without this option, the login fails with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`. The key comes through the encrypted connection of the Connector. Google gives the same instruction for the Auth Proxy in [Required configurations for MySQL 8.4 and later](https://cloud.google.com/sql/docs/mysql/connect-auth-proxy#required_configurations_for_using_the_with_mysql_84_and_later). Users with `mysql_native_password` do not need this option.
+
+#### Automatic IAM database authentication
+
+With `authType: AuthTypes.IAM`, the Connector sends an IAM access token when it requests its client certificate. You do not use a database password:
+
+```js
+import { AuthTypes, Connector, IpAddressTypes } from '@google-cloud/cloud-sql-connector';
+
+const connector = new Connector();
+const clientOpts = await connector.getOptions({
+	instanceConnectionName: process.env.INSTANCE_CONNECTION_NAME,
+	ipType: IpAddressTypes.PRIVATE,
+	authType: AuthTypes.IAM,
+});
+
+// The service account keyv-sa@my-project.iam.gserviceaccount.com logs in as keyv-sa
+const keyv = new Keyv({
+	store: new KeyvMysql({
+		uri: `mysql://keyv-sa@localhost/${process.env.DB_NAME}`,
+		table: 'keyv_cache',
+		...clientOpts,
+	}),
+});
+```
+
+- Cloud SQL for MySQL removes the `@` and the domain from the IAM email address. For the service account `keyv-sa@my-project.iam.gserviceaccount.com`, the database user is `keyv-sa`. For the user account `test-user@example.com`, it is `test-user`.
+- Do not put a password in `uri`. The Connector gets the access token from Application Default Credentials. The principal of those credentials must be the database user in `uri`.
+
+To set up the instance and the principal:
+
+1. Set the `cloudsql_iam_authentication` database flag to `on`. See [Configure instances for IAM database authentication](https://cloud.google.com/sql/docs/mysql/create-edit-iam-instances).
+2. Add the principal as a database user: `gcloud sql users create keyv-sa@my-project.iam.gserviceaccount.com --instance=INSTANCE --type=cloud_iam_service_account`. For a user account, use `--type=cloud_iam_user`. See [Add an IAM user or service account to the database](https://cloud.google.com/sql/docs/mysql/add-manage-iam-users).
+3. Give the principal the Cloud SQL Client (`roles/cloudsql.client`) and Cloud SQL Instance User (`roles/cloudsql.instanceUser`) roles.
+4. Grant database privileges. A new IAM database user has no privileges on a database. The adapter needs the privileges in [Table, privileges, and expired rows](#table-privileges-and-expired-rows). Grant them on the Keyv table only: `GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON mydb.keyv_cache TO "keyv-sa";`.
+
+#### Shutdown and `reconnect()`
+
+Disconnect the store before you close the Connector:
+
+```js
+await keyv.disconnect();
+connector.close();
+```
+
+`keyv.disconnect()` closes the `mysql2` pool of the store. `connector.close()` stops the certificate refresh of the Connector and destroys its sockets.
+
+`reconnect(uri, mysqlOptions)` replaces all `mysql2` options. Give it the Connector options again, for example `store.reconnect(uri, { connectionLimit: 5, allowPublicKeyRetrieval: true, ...clientOpts })`. Without `stream`, the new pool connects to the host in `uri`.
+
+### Cloud SQL Auth Proxy
+
+The [Cloud SQL Auth Proxy](https://cloud.google.com/sql/docs/mysql/sql-proxy) is a separate process. It listens on a local TCP port or a Unix socket and opens an encrypted connection to the instance. Run it next to your application, for example as a sidecar container. Do not set `ssl`. The proxy encrypts the connection to Cloud SQL.
+
+With a TCP port:
+
+```shell
+./cloud-sql-proxy --port 3306 my-project:us-central1:my-instance
+```
+
+```js
+const keyv = new Keyv({
+	store: new KeyvMysql({
+		uri: 'mysql://user:pass@127.0.0.1:3306/dbname',
+		table: 'keyv_cache',
+		allowPublicKeyRetrieval: true,
+	}),
+});
+```
+
+Google tells you to [set `allowPublicKeyRetrieval=true`](https://cloud.google.com/sql/docs/mysql/connect-auth-proxy#required_configurations_for_using_the_with_mysql_84_and_later) for MySQL 8.4 and later with the Auth Proxy. The reason is the same as for the Connector: `mysql2` cannot see that the proxy encrypts the connection.
+
+With a Unix socket:
+
+```shell
+./cloud-sql-proxy --unix-socket /cloudsql my-project:us-central1:my-instance
+```
+
+```js
+const keyv = new Keyv({
+	store: new KeyvMysql({
+		uri: 'mysql://user:pass@localhost/dbname',
+		socketPath: '/cloudsql/my-project:us-central1:my-instance',
+		table: 'keyv_cache',
+	}),
+});
+```
+
+- `socketPath` replaces the host and port of `uri`.
+- Google says that Unix socket connections through the Auth Proxy do not support the `caching_sha2_password` plugin. See [Connect using the Cloud SQL Auth Proxy](https://cloud.google.com/sql/docs/mysql/connect-auth-proxy). For a user with this plugin, use a TCP port.
+- Add `--private-ip` to connect to the private IP address of the instance.
+- Add `--auto-iam-authn` for automatic IAM database authentication. Then put the IAM database user in `uri` without a password, as in [Automatic IAM database authentication](#automatic-iam-database-authentication). The proxy must run as that principal.
+
+### SSL for direct connections
+
+This section applies only when `mysql2` connects to the IP address or DNS name of the instance. The Connector and the Auth Proxy encrypt the connection themselves.
+
+Require SSL on the instance. The default SSL mode, `ALLOW_UNENCRYPTED_AND_ENCRYPTED`, also accepts connections that are not encrypted:
+
+```shell
+gcloud sql instances patch INSTANCE --ssl-mode=ENCRYPTED_ONLY
+```
+
+`TRUSTED_CLIENT_CERTIFICATE_REQUIRED` also requires a client certificate. With that mode, add the client certificate and its key to `ssl` as `cert` and `key`. On MySQL 8.0 and later, Cloud SQL restarts the instance when you change to or from this mode. See [Enforce SSL/TLS encryption](https://cloud.google.com/sql/docs/mysql/configure-ssl-instance).
+
+Download the server CA certificate of the instance:
+
+```shell
+gcloud sql instances describe INSTANCE --format="value(serverCaCert.cert)" > server-ca.pem
+```
+
+How you verify the server depends on the server CA mode of the instance. To see the mode, run `gcloud sql instances describe INSTANCE --format="value(settings.ipConfiguration.serverCaMode)"`.
+
+**Per-instance CA (`GOOGLE_MANAGED_INTERNAL_CA`).** Each instance has its own CA, so a certificate that this CA signed identifies the instance. This is the default mode. Give the CA as `ssl.ca`, and connect to the IP address of the instance:
+
+```js
+import fs from 'node:fs';
+
+const keyv = new Keyv({
+	store: new KeyvMysql({
+		uri: `mysql://${user}:${password}@203.0.113.10:3306/${process.env.DB_NAME}`,
+		table: 'keyv_cache',
+		ssl: { ca: fs.readFileSync('/path/to/server-ca.pem', 'utf8') },
+	}),
+});
+```
+
+`mysql2` sets `rejectUnauthorized` to `true`, so Node.js verifies the CA. `mysql2` does not check the host name unless you set `verifyIdentity: true`. Do not set `verifyIdentity` with an IP address in `uri`, because then Node.js checks the certificate for `localhost`, and the check fails.
+
+**Shared CA (`GOOGLE_MANAGED_CAS_CA`) or customer-managed CA (`CUSTOMER_MANAGED_CAS_CA`).** Other instances can use the same CA, so only the host name identifies your instance. The server certificate has the DNS name of the instance in its SAN. Get the name from the `dnsNames` field of `gcloud sql instances describe INSTANCE`, and add a DNS record for it. Put that name in `uri`, and set `ssl: { ca, verifyIdentity: true }`. See [Server identity verification](https://cloud.google.com/sql/docs/mysql/configure-ssl-instance#server-identity-verification).
+
+Don't use these settings for Cloud SQL in production:
+
+- `ssl: {}` checks the certificate only against Node.js's built-in CAs. Verification fails because the Cloud SQL CAs aren't among them.
+- `ssl: { rejectUnauthorized: false }` connects, but it accepts any certificate. The [SSL](#ssl) example uses it only for local test servers.
+
+To rotate the server CA of the instance, keep the current CA in `ssl.ca` until the rotation is complete. `ssl.ca` accepts a PEM file with more than one certificate. Do these steps:
+
+1. Create the upcoming CA: `gcloud sql ssl server-ca-certs create --instance=INSTANCE`.
+2. Download the current CA and the upcoming CA into one file: `gcloud sql ssl server-ca-certs list --instance=INSTANCE --format="value(cert)" > server-ca.pem`.
+3. Deploy that file to all clients.
+4. Rotate: `gcloud sql ssl server-ca-certs rotate --instance=INSTANCE`.
+
+See [Manage SSL/TLS certificates](https://cloud.google.com/sql/docs/mysql/manage-ssl-instance).
+
+### Pool size and connection limits
+
+Each `mysql2` connection uses one connection slot on the instance. The `max_connections` database flag sets the limit. The memory of the machine type sets the default value. Run `SHOW VARIABLES LIKE 'max_connections';` to see the value of your instance. See [Maximum concurrent connections](https://cloud.google.com/sql/docs/mysql/quotas#maximum_concurrent_connections).
+
+Make the pools small enough to stay below that limit:
+
+- `connectionLimit` sets the size of the `mysql2` pool of one store. The `mysql2` default is 10.
+- The number of connections can increase to (application instances) × (stores in each instance) × `connectionLimit`. On Cloud Run, the number of application instances can increase to the `--max-instances` value of the service.
+- The concurrency of a Cloud Run instance (default 80) does not add connections. It sets how many requests share the pool of one instance. If `connectionLimit` is smaller than the concurrency, requests wait for a free connection. Keyv statements are short, so a small `connectionLimit` such as 5 is usually sufficient.
+- With the built-in Cloud SQL connection of Cloud Run, each Cloud Run instance can open no more than 100 connections to the database. This limit does not apply to the Connector, an Auth Proxy sidecar, or a direct connection.
+- `mysql2` closes idle connections after `idleTimeout` (default 60 seconds) only when `maxIdle` is less than `connectionLimit`. Set a lower `maxIdle` to close idle connections after a burst.
+- Keep some connections free for other clients, migrations, and administration.
+
+For example, a Cloud Run service with `--max-instances=40` and one store with `connectionLimit: 5` can open 200 connections. Compare that number with the `max_connections` value of your instance.
+
+### Cloud Run and GKE
+
+On Cloud Run:
+
+- Run the service as a dedicated service account. Give it the Cloud SQL Client role (`roles/cloudsql.client`).
+- For automatic IAM database authentication, also give the service account the Cloud SQL Instance User role (`roles/cloudsql.instanceUser`), and use it as the database user. Use the Connector or an Auth Proxy sidecar. The built-in Cloud SQL connection does not support `--auto-iam-authn`.
+- The Connector gets the credentials of the service account from Application Default Credentials. You do not need a key file.
+- For private IP, configure Direct VPC egress or a Serverless VPC Access connector on the service, and set `ipType: IpAddressTypes.PRIVATE`.
+- The built-in Cloud SQL connection (`--add-cloudsql-instances`) supplies a Unix socket at `/cloudsql/INSTANCE_CONNECTION_NAME`. Set it as `socketPath`. Google says that Cloud Run uses an embedded Auth Proxy for public IP connections. Thus, expect the `caching_sha2_password` limit of [Auth Proxy Unix sockets](#cloud-sql-auth-proxy). For a user with this plugin, use the Connector.
+- Create the `Connector` and the store one time at module scope, not for each request.
+
+On GKE:
+
+- Use [Workload Identity Federation for GKE](https://cloud.google.com/kubernetes-engine/docs/how-to/workload-identity) to give the pod an IAM identity. Give the Kubernetes service account the `roles/iam.workloadIdentityUser` role on an IAM service account, and add the `iam.gke.io/gcp-service-account` annotation to the Kubernetes service account. See [Connect from Google Kubernetes Engine](https://cloud.google.com/sql/docs/mysql/connect-kubernetes-engine).
+- Give the IAM service account `roles/cloudsql.client`. For automatic IAM database authentication, also give it `roles/cloudsql.instanceUser`.
+- Use the Connector in the application, or run the Auth Proxy as a sidecar container and connect to `127.0.0.1`.
+- For private IP, use a VPC-native cluster in the VPC network of the instance.
+- When the pod gets `SIGTERM`, call `keyv.disconnect()` and then `connector.close()`.
+
+### Table, privileges, and expired rows
+
+Each new store, each `reconnect()` call, and each `useTable()` call with a new name prepare the table. The adapter sends `CREATE TABLE IF NOT EXISTS`, `SHOW COLUMNS`, `SHOW INDEX`, `ALTER TABLE ... ADD COLUMN expires`, and `CREATE INDEX`. It sends them also when the table exists and is current. MySQL checks the privilege of each statement before it checks the table. An operation does not start until this work is complete.
+
+Thus the database user needs these privileges, also when the table exists:
+
+- `SELECT`, `INSERT`, `UPDATE`, and `DELETE` for the Keyv operations.
+- `CREATE`, `ALTER`, and `INDEX` for the table work.
+
+Grant the privileges on the Keyv table, not on the database. A grant on `mydb.*` lets the user change all tables in `mydb`. A table-level grant is sufficient, also when the table does not exist yet:
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON mydb.keyv_cache TO 'keyv'@'%';
+```
+
+If you call `useTable()` with a different name, grant the privileges on that table too.
+
+Without `CREATE`, `ALTER`, or `INDEX`, each operation fails with `ER_TABLEACCESS_DENIED_ERROR`, for example `ALTER command denied`. An IAM database user gets no privileges until you grant them.
+
+Other adapter options to set on Cloud SQL:
+
+- `table` defaults to `keyv`. Set a name such as `keyv_cache`, so that the Keyv table stays apart from the tables of your application. A database-qualified name such as `cache.keyv` is also supported.
+- `keyLength` (default `255`) and `namespaceLength` (default `255`) set the size of the `VARBINARY` key columns, at 4 bytes for each code point. Their sum must not be more than 768. See [Constructor Options](#constructor-options).
+- `intervalExpiration` sets a cleanup timer in seconds. It is an application timer, not a MySQL `EVENT`, so it needs no `EVENT` privilege.
+
+The adapter deletes an expired row when `get`, `getMany`, `has`, or `hasMany` reads it. To delete expired rows that no client reads again, call `clearExpired()` or set `intervalExpiration`:
+
+```js
+const keyv = new Keyv({
+	store: new KeyvMysql({
+		uri,
+		table: 'keyv_cache',
+		intervalExpiration: 60 * 60, // one hour
+		...clientOpts,
+	}),
+});
+```
+
+Each application instance with this option runs its own timer. With many Cloud Run instances, use a long interval. With [request-based billing](https://cloud.google.com/run/docs/configuring/billing-settings), Cloud Run allocates CPU only during request processing, so the timer can stop between requests. In that case, call `clearExpired()` from a scheduled job or use instance-based billing.
 
 ## License
 
