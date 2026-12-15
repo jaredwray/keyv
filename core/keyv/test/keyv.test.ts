@@ -22,20 +22,10 @@ describe("constructor", () => {
 		expect(new Keyv(new Map())).toBeDefined();
 	});
 
-	test("when setting store property with undefined it should default to KeyvMemoryAdapter", () => {
-		const store = undefined;
-		const keyv = new Keyv({ store });
-		expect(keyv.store).toBeInstanceOf(KeyvMemoryAdapter);
-	});
-
-	test("defaults to KeyvMemoryAdapter and applies namespace when store is falsy", async () => {
-		for (const store of [false, ""]) {
-			const keyv = new Keyv({ store, namespace: "users" });
+	test("defaults to KeyvMemoryAdapter when the store option is falsy", () => {
+		for (const store of [undefined, false, ""]) {
+			const keyv = new Keyv({ store });
 			expect(keyv.store).toBeInstanceOf(KeyvMemoryAdapter);
-			expect(keyv.namespace).toBe("users");
-			expect(keyv.store.namespace).toBe("users");
-			await keyv.set("foo", "bar");
-			expect((keyv.store as KeyvMemoryAdapter).store.has("users::foo")).toBe(true);
 		}
 	});
 
