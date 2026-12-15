@@ -825,7 +825,7 @@ To set up the instance and the principal:
 1. Set the `cloudsql_iam_authentication` database flag to `on`. See [Configure instances for IAM database authentication](https://cloud.google.com/sql/docs/mysql/create-edit-iam-instances).
 2. Add the principal as a database user: `gcloud sql users create keyv-sa@my-project.iam.gserviceaccount.com --instance=INSTANCE --type=cloud_iam_service_account`. For a user account, use `--type=cloud_iam_user`. See [Add an IAM user or service account to the database](https://cloud.google.com/sql/docs/mysql/add-manage-iam-users).
 3. Give the principal the Cloud SQL Client (`roles/cloudsql.client`) and Cloud SQL Instance User (`roles/cloudsql.instanceUser`) roles.
-4. Grant database privileges. A new IAM database user has no privileges on a database. The adapter needs the privileges in [Table, privileges, and expired rows](#table-privileges-and-expired-rows): `GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON mydb.* TO "keyv-sa";`.
+4. Grant database privileges. A new IAM database user has no privileges on a database. The adapter needs the privileges in [Table, privileges, and expired rows](#table-privileges-and-expired-rows). Grant them on the Keyv table only: `GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON mydb.keyv_cache TO "keyv-sa";`.
 
 #### Shutdown and `reconnect()`
 
@@ -966,10 +966,18 @@ On GKE:
 
 Each new store, each `reconnect()` call, and each `useTable()` call with a new name prepare the table. The adapter sends `CREATE TABLE IF NOT EXISTS`, `SHOW COLUMNS`, `SHOW INDEX`, `ALTER TABLE ... ADD COLUMN expires`, and `CREATE INDEX`. It sends them also when the table exists and is current. MySQL checks the privilege of each statement before it checks the table. An operation does not start until this work is complete.
 
-Thus the database user needs these privileges on the database, also when the table exists:
+Thus the database user needs these privileges, also when the table exists:
 
 - `SELECT`, `INSERT`, `UPDATE`, and `DELETE` for the Keyv operations.
 - `CREATE`, `ALTER`, and `INDEX` for the table work.
+
+Grant the privileges on the Keyv table, not on the database. A grant on `mydb.*` lets the user change all tables in `mydb`. A table-level grant is sufficient, also when the table does not exist yet:
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON mydb.keyv_cache TO 'keyv'@'%';
+```
+
+If you call `useTable()` with a different name, grant the privileges on that table too.
 
 Without `CREATE`, `ALTER`, or `INDEX`, each operation fails with `ER_TABLEACCESS_DENIED_ERROR`, for example `ALTER command denied`. An IAM database user gets no privileges until you grant them.
 
