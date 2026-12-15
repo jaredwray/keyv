@@ -22,10 +22,11 @@ describe("constructor", () => {
 		expect(new Keyv(new Map())).toBeDefined();
 	});
 
-	test("when setting store property with undefined it should default to KeyvMemoryAdapter", () => {
-		const store = undefined;
-		const keyv = new Keyv({ store });
-		expect(keyv.store).toBeInstanceOf(KeyvMemoryAdapter);
+	test("defaults to KeyvMemoryAdapter when the store option is falsy", () => {
+		for (const store of [undefined, false, ""]) {
+			const keyv = new Keyv({ store });
+			expect(keyv.store).toBeInstanceOf(KeyvMemoryAdapter);
+		}
 	});
 
 	test("accepts storage adapters via options, as first arg, or with additional options", async () => {
@@ -101,6 +102,15 @@ describe("store", () => {
 		expect(keyv.namespace).toBe("test");
 		expect(keyv.store.namespace).toBe("test");
 	});
+
+	test("forwards error events from the default memory store", () => {
+		const keyv = new Keyv();
+		const onError = vi.fn();
+		keyv.on(KeyvEvents.ERROR, onError);
+		const error = new Error("store failure");
+		(keyv.store as KeyvMemoryAdapter).emit(KeyvEvents.ERROR, error);
+		expect(onError).toHaveBeenCalledWith(error);
+	});
 });
 
 describe("namespace", () => {
@@ -135,6 +145,19 @@ describe("namespace", () => {
 		const keyv = new Keyv({ store, namespace: "keyv" });
 		expect(keyv.namespace).toBe("keyv");
 		expect(store.namespace).toBe("keyv");
+	});
+
+	test("applies Keyv's namespace to the default memory store", async () => {
+		const keyv = new Keyv({ namespace: "users" });
+		expect(keyv.namespace).toBe("users");
+		expect(keyv.store.namespace).toBe("users");
+
+		await keyv.set("foo", "bar");
+		expect((keyv.store as KeyvMemoryAdapter).store.has("users::foo")).toBe(true);
+
+		keyv.namespace = "users";
+		keyv.sanitize = new KeyvSanitize({ namespace: true });
+		expect(await keyv.get("foo")).toBe("bar");
 	});
 
 	test("clears the adapter's namespace when the namespace is set to undefined", () => {
