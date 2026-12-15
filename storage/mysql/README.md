@@ -926,7 +926,14 @@ Don't use these settings for Cloud SQL in production:
 - `ssl: {}` checks the certificate only against Node.js's built-in CAs. Verification fails because the Cloud SQL CAs aren't among them.
 - `ssl: { rejectUnauthorized: false }` connects, but it accepts any certificate. The [SSL](#ssl) example uses it only for local test servers.
 
-Before you rotate the server CA of the instance, put the new CA in the file in `ssl.ca`. See [Manage SSL/TLS certificates](https://cloud.google.com/sql/docs/mysql/manage-ssl-instance).
+To rotate the server CA of the instance, keep the current CA in `ssl.ca` until the rotation is complete. `ssl.ca` accepts a PEM file with more than one certificate. Do these steps:
+
+1. Create the upcoming CA: `gcloud sql ssl server-ca-certs create --instance=INSTANCE`.
+2. Download the current CA and the upcoming CA into one file: `gcloud sql ssl server-ca-certs list --instance=INSTANCE --format="value(cert)" > server-ca.pem`.
+3. Deploy that file to all clients.
+4. Rotate: `gcloud sql ssl server-ca-certs rotate --instance=INSTANCE`.
+
+See [Manage SSL/TLS certificates](https://cloud.google.com/sql/docs/mysql/manage-ssl-instance).
 
 ### Pool size and connection limits
 
