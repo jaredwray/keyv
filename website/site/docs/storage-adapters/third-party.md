@@ -27,7 +27,7 @@ Community adapters let you use backends beyond the [official list](/docs/storage
 | [keyv-mssql](https://github.com/pmorgan3/keyv-mssql) | Microsoft SQL Server adapter for Keyv |
 | [keyv-null](https://www.npmjs.com/package/keyv-null) | Null storage adapter for Keyv |
 | [keyv-s3fifo](https://github.com/BJS-kr/fast-s3-fifo-cache) | S3-FIFO storage adapter for Keyv |
-| [keyv-upstash](https://github.com/mahdavipanah/keyv-upstash) | Upstash Redis adapter for Keyv |
+| [keyv-upstash](https://github.com/mahdavipanah/keyv-upstash) | Upstash Redis adapter for Keyv; [@keyv/upstash](/docs/storage-adapters/upstash/) is the official Upstash Redis adapter |
 | [quick-lru](https://github.com/sindresorhus/quick-lru) | Simple "Least Recently Used" (LRU) cache |
 
 # How to Contribute

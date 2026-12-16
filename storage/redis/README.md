@@ -792,7 +792,7 @@ Use your application's security group as the rule's source rather than a CIDR ra
 
 `@keyv/redis` connects to Upstash Redis over TCP, the Redis protocol, like any other Redis server. Use a URI or client options. `KeyvRedis` creates a client from a URI string, and passes an options object to `createClient` from `@redis/client`, unchanged except for `connectionTimeout` when you set it. So `url`, `socket`, and `pingInterval` below are standard `@redis/client` options. `createKeyv` accepts the same arguments. Upstash's [Connect Your Client](https://upstash.com/docs/redis/howto/connectclient) page is the reference for the provider details below.
 
-`@keyv/redis` doesn't speak Upstash's HTTP REST API. It can't run where Node.js sockets aren't available, such as Cloudflare Workers, Vercel Edge Functions, and other edge runtimes. See [Edge and serverless runtimes](#edge-and-serverless-runtimes).
+`@keyv/redis` doesn't speak Upstash's HTTP REST API. It can't run where Node.js sockets aren't available, such as Cloudflare Workers, Vercel Edge Functions, and other edge runtimes. For those runtimes, use [`@keyv/upstash`](https://github.com/jaredwray/keyv/tree/main/storage/upstash). See [Edge and serverless runtimes](#edge-and-serverless-runtimes).
 
 ## Endpoint and token
 
@@ -899,7 +899,7 @@ Upstash's eviction is off by default, so a full database rejects writes. Turn ev
 
 ## Edge and serverless runtimes
 
-`@keyv/redis` uses Node.js sockets (`node:net` and `node:tls`) through `@redis/client`. It has no HTTP client, so it can't call Upstash's REST API, and it can't run in edge runtimes that don't provide those modules, including Cloudflare Workers, Vercel Edge Functions, and Fastly Compute. Upstash's client for those runtimes is [`@upstash/redis`](https://upstash.com/docs/redis/sdks/ts/overview). That package is not a Keyv adapter, and this one can't sit in front of it.
+`@keyv/redis` uses Node.js sockets (`node:net` and `node:tls`) through `@redis/client`. It has no HTTP client, so it can't call Upstash's REST API, and it can't run in edge runtimes that don't provide those modules, including Cloudflare Workers, Vercel Edge Functions, and Fastly Compute. Upstash's client for those runtimes is [`@upstash/redis`](https://upstash.com/docs/redis/sdks/ts/overview). For those runtimes, use [`@keyv/upstash`](https://github.com/jaredwray/keyv/tree/main/storage/upstash). It is the Keyv adapter for `@upstash/redis`, and it is in this repository.
 
 [`keyv-upstash`](https://github.com/mahdavipanah/keyv-upstash) is a third-party package that wraps `@upstash/redis` for Keyv. It isn't maintained in this repository, and its last publish predates Keyv v6. It isn't a supported way to reach Upstash from this adapter.
 
