@@ -111,6 +111,68 @@ describe("store", () => {
 		(keyv.store as KeyvMemoryAdapter).emit(KeyvEvents.ERROR, error);
 		expect(onError).toHaveBeenCalledWith(error);
 	});
+
+	test("stops forwarding error events from a replaced store", () => {
+		const firstStore = new KeyvMemoryAdapter(new Map());
+		const secondStore = new KeyvMemoryAdapter(new Map());
+		const keyv = new Keyv({ store: firstStore });
+		const onKeyvError = vi.fn();
+		const onFirstStoreError = vi.fn();
+		keyv.on(KeyvEvents.ERROR, onKeyvError);
+		firstStore.on(KeyvEvents.ERROR, onFirstStoreError);
+
+		keyv.store = secondStore;
+
+		const oldError = new Error("old store failure");
+		firstStore.emit(KeyvEvents.ERROR, oldError);
+		expect(onKeyvError).not.toHaveBeenCalled();
+		expect(onFirstStoreError).toHaveBeenCalledExactlyOnceWith(oldError);
+
+		const newError = new Error("new store failure");
+		secondStore.emit(KeyvEvents.ERROR, newError);
+		expect(onKeyvError).toHaveBeenCalledExactlyOnceWith(newError);
+	});
+
+	test("does not duplicate error forwarding when setting the same store again", () => {
+		const store = new KeyvMemoryAdapter(new Map());
+		const keyv = new Keyv({ store });
+		const onError = vi.fn();
+		keyv.on(KeyvEvents.ERROR, onError);
+
+		keyv.setStore(store);
+
+		const error = new Error("store failure");
+		store.emit(KeyvEvents.ERROR, error);
+		expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+	});
+
+	test("detaches error listener via removeListener when a store has no off method", () => {
+		const listeners = new Set<(...args: unknown[]) => void>();
+		const customStore = {
+			capabilities: { expires: true },
+			get: async () => undefined,
+			set: async () => true,
+			setMany: async () => [],
+			delete: async () => false,
+			deleteMany: async () => [],
+			clear: async () => {},
+			has: async () => false,
+			hasMany: async () => [],
+			getMany: async () => [],
+			on: (_event: string, listener: (...args: unknown[]) => void) => {
+				listeners.add(listener);
+			},
+			removeListener: (_event: string, listener: (...args: unknown[]) => void) => {
+				listeners.delete(listener);
+			},
+		};
+
+		const keyv = new Keyv({ store: customStore as unknown as KeyvStorageAdapter });
+		expect(listeners.size).toBe(1);
+
+		keyv.setStore(new KeyvMemoryAdapter(new Map()));
+		expect(listeners.size).toBe(0);
+	});
 });
 
 describe("namespace", () => {
