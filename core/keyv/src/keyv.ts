@@ -136,6 +136,10 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	 */
 	private _checkExpired = true;
 
+	private readonly _onStoreError = (error: KeyvAny): void => {
+		this.emit(KeyvEvents.ERROR, error);
+	};
+
 	/**
 	 * Get the current storage adapter.
 	 * @returns {KeyvStorageAdapter} The current storage adapter.
@@ -354,9 +358,15 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	 * @param {KeyvStorageAdapter | Map<any, any> | any} store The storage adapter to set.
 	 */
 	public setStore(store: KeyvStorageAdapter | KeyvMapAny): void {
-		this._store = this.resolveStore(store);
+		const nextStore = this.resolveStore(store);
+		const detach = this._store?.off ?? this._store?.removeListener;
+		if (typeof detach === "function") {
+			detach.call(this._store, KeyvEvents.ERROR, this._onStoreError);
+		}
+
+		this._store = nextStore;
 		if (typeof this._store.on === "function") {
-			this._store.on(KeyvEvents.ERROR, (error: KeyvAny) => this.emit(KeyvEvents.ERROR, error));
+			this._store.on(KeyvEvents.ERROR, this._onStoreError);
 		}
 
 		if (this._namespace !== undefined) {
