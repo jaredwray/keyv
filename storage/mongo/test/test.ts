@@ -538,6 +538,68 @@ describe("iterator", () => {
 	});
 });
 
+describe("expired entry cleanup", () => {
+	// A read finds an expired document and then deletes it in a second request. A set from another
+	// client can update the same document between the two requests. The delete must keep that value.
+	test.each([
+		{
+			name: "get",
+			deleteMethod: "deleteOne",
+			read: async (store: KeyvMongo, key: string) => store.get(key),
+		},
+		{
+			name: "getMany",
+			deleteMethod: "deleteMany",
+			read: async (store: KeyvMongo, key: string) => store.getMany([key]),
+		},
+		{
+			name: "iterator",
+			deleteMethod: "deleteOne",
+			read: async (store: KeyvMongo) => {
+				for await (const _ of store.iterator()) {
+					// Read every entry.
+				}
+			},
+		},
+	] as const)(
+		"$name keeps a value that a set writes before the expired delete",
+		async ({ deleteMethod, read }) => {
+			const store = new KeyvMongo({
+				collection: `expired-race-${faker.string.alphanumeric(8)}`,
+				...options,
+			});
+			const client = (await store.connect) as any;
+			const writer = new KeyvMongo({ collection: store.collection, ...options });
+			try {
+				// Drop the TTL index so that the read, not the TTL monitor, finds the expired document.
+				const ttl = (await client.store.indexes()).find(
+					(index: any) => index.expireAfterSeconds === 0,
+				);
+				if (!ttl?.name) {
+					throw new Error("expected the expiresAt TTL index");
+				}
+				await client.store.dropIndex(ttl.name);
+				const key = faker.string.alphanumeric(10);
+				await store.set(key, "expired-value", Date.now() - 1000);
+
+				const originalDelete = client.store[deleteMethod].bind(client.store);
+				vi.spyOn(client.store, deleteMethod).mockImplementationOnce(async (...args: any[]) => {
+					await writer.set(key, "fresh-value");
+					return originalDelete(...args);
+				});
+
+				await read(store, key);
+
+				expect(await store.get(key)).toBe("fresh-value");
+			} finally {
+				await client.store.drop();
+				await writer.disconnect();
+				await store.disconnect();
+			}
+		},
+	);
+});
+
 describe("namespace", () => {
 	test("stores and retrieves with the default namespace", async () => {
 		const store = new KeyvMongo({ ...options });
