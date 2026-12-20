@@ -95,6 +95,7 @@ npm install --save @keyv/etcd
 npm install --save @keyv/memcache
 npm install --save @keyv/dynamo
 npm install --save @keyv/fs
+npm install --save @keyv/object-storage
 ```
 
 First, create a new Keyv instance. 
@@ -433,6 +434,7 @@ Etcd | [@keyv/etcd](https://github.com/jaredwray/keyv/tree/main/storage/etcd) | 
 Memcache | [@keyv/memcache](https://github.com/jaredwray/keyv/tree/main/storage/memcache) | Yes
 DynamoDB | [@keyv/dynamo](https://github.com/jaredwray/keyv/tree/main/storage/dynamo) | Yes
 File system | [@keyv/fs](https://github.com/jaredwray/keyv/tree/main/storage/fs) | No
+Object storage (S3, Azure Blob, GCS, R2) | [@keyv/object-storage](https://github.com/jaredwray/keyv/tree/main/storage/object-storage) | Yes
 
 # Third-party Storage Adapters
 
