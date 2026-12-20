@@ -57,6 +57,7 @@ compression/      Compression adapters
 storage/          Storage adapters
   redis/  postgres/  mysql/  mongo/  sqlite/
   memcache/  etcd/  valkey/  valkey-glide/  dynamo/  cloudflare-kv/  fs/
+  object-storage/
 website/          Documentation website (keyv.org)
 ```
 
@@ -74,6 +75,7 @@ website/          Documentation website (keyv.org)
 * [memcache](https://github.com/jaredwray/keyv/tree/main/storage/memcache) - Memcache storage adapter
 * [mongo](https://github.com/jaredwray/keyv/tree/main/storage/mongo) - MongoDB storage adapter
 * [mysql](https://github.com/jaredwray/keyv/tree/main/storage/mysql) - MySQL/MariaDB storage adapter
+* [object-storage](https://github.com/jaredwray/keyv/tree/main/storage/object-storage) - Object storage adapter for Amazon S3, Azure Blob Storage, Google Cloud Storage, and Cloudflare R2
 * [postgres](https://github.com/jaredwray/keyv/tree/main/storage/postgres) - PostgreSQL storage adapter
 * [redis](https://github.com/jaredwray/keyv/tree/main/storage/redis) - Redis storage adapter
 * [sqlite](https://github.com/jaredwray/keyv/tree/main/storage/sqlite) - SQLite storage adapter

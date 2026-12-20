@@ -27,6 +27,7 @@ Keyv is a thin API over a store. Performance is almost entirely the backend's; K
 | Memcache | [@keyv/memcache](/docs/storage-adapters/memcache/) | Seconds (`exptime`) | Keyv `checkExpired` keeps ms precision |
 | DynamoDB | [@keyv/dynamo](/docs/storage-adapters/dynamo/) | TTL attribute (hours lag) | |
 | Cloudflare KV | [@keyv/cloudflare-kv](/docs/storage-adapters/cloudflare-kv/) | Client-side + 60s native min | Worker bind or REST |
+| Object storage | [@keyv/object-storage](/docs/storage-adapters/object-storage/) | Client-side + lifecycle rules | Amazon S3, Azure Blob Storage, Google Cloud Storage, Cloudflare R2 |
 | BigMap | [@keyv/bigmap](/docs/storage-adapters/bigmap/) | Via Keyv | Scale past ~16.7M Map entries |
 
 Install the adapter next to `keyv` and pass an instance as `store` (or as the first constructor argument):

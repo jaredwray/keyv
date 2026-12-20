@@ -39,7 +39,7 @@ Individual package tests:
 - **serialization/superjson**: SuperJSON serializer (@keyv/serialize-superjson) - optional
 - **serialization/msgpackr**: MessagePack serializer (@keyv/serialize-msgpackr) - optional
 - **core/bigmap**: BigMap - scalable in-memory Map implementation
-- **storage/**: Storage adapters - Redis, MySQL, PostgreSQL, MongoDB, SQLite, Etcd, Memcache, Valkey, Valkey GLIDE, DynamoDB, Cloudflare KV, File system (fs)
+- **storage/**: Storage adapters - Redis, MySQL, PostgreSQL, MongoDB, SQLite, Etcd, Memcache, Valkey, Valkey GLIDE, DynamoDB, Cloudflare KV, File system (fs), Object storage (S3, Azure Blob Storage, Google Cloud Storage, R2)
 - **compression/**: Compression adapters - Brotli, Gzip, LZ4
 - **encryption/**: Encryption adapters - Node.js crypto (@keyv/encrypt-node), Web Crypto (@keyv/encrypt-web)
 - **skills/**: Agent Skills for coding agents - `keyv-migrate` upgrades user projects from Keyv v4/v5 to v6
@@ -76,6 +76,7 @@ Individual package tests:
 - Enable "host networking" in Docker settings for the Redis and Valkey cluster tests
 - `@keyv/valkey-glide` uses its own standalone Valkey instance on port 6371 so other packages cannot clear its test data
 - Packages run their tests in parallel, so they must not share a cluster: `@keyv/redis` flushes its cluster (ports 7001-7003) before each test, `@keyv/valkey` uses its own (7101-7103), and `@keyv/valkey-glide` uses ports 7201-7203. Give a new adapter that needs a cluster its own as well
+- `@keyv/object-storage` uses three emulators: S3Mock on port 9090, Azurite on port 10000, and fake-gcs-server on port 4443. Each test file creates its own bucket or container
 - Test services are managed via scripts in `/scripts/` directory
 - Each storage adapter should use `@keyv/test-suite` for compliance testing
 - Tests use Vitest with coverage reporting

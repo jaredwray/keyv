@@ -1,0 +1,40 @@
+/**
+ * Calls a function for each item, with no more than `limit` calls at the same time. The results
+ * have the same order as the items.
+ * @param items - The items.
+ * @param limit - The maximum number of calls at the same time.
+ * @param fn - The function to call for each item.
+ * @returns The results in item order.
+ */
+export async function mapWithConcurrency<T, R>(
+	items: readonly T[],
+	limit: number,
+	fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+	const results = new Array<R>(items.length);
+	let next = 0;
+	const worker = async () => {
+		while (next < items.length) {
+			const index = next++;
+			results[index] = await fn(items[index] as T, index);
+		}
+	};
+
+	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+	return results;
+}
+
+/**
+ * Splits items into chunks.
+ * @param items - The items.
+ * @param size - The maximum size of a chunk.
+ * @returns The chunks.
+ */
+export function chunk<T>(items: readonly T[], size: number): T[][] {
+	const chunks: T[][] = [];
+	for (let index = 0; index < items.length; index += size) {
+		chunks.push(items.slice(index, index + size));
+	}
+
+	return chunks;
+}

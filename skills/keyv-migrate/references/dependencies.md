@@ -56,6 +56,7 @@ Every adapter declares `keyv` as a peer dependency. Keep `keyv` in the dependenc
 | `@keyv/serialize-superjson`, `@keyv/serialize-msgpackr` | New | Optional serializers |
 | `@keyv/encrypt-node`, `@keyv/encrypt-web` | New | Optional encryption |
 | `@keyv/cloudflare-kv` | New | Optional storage adapter |
+| `@keyv/object-storage` | New | Optional storage adapter for Amazon S3, Azure Blob Storage, Google Cloud Storage, and Cloudflare R2 |
 
 Driver dependencies that change with the adapters:
 

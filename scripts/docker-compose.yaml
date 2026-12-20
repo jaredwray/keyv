@@ -96,6 +96,20 @@ services:
     ports:
       - 2379:2379
       - 2380:2380
+  keyv_s3mock:
+    image: adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+    ports:
+      - 9090:9090
+  keyv_azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.38.0@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec
+    command: azurite-blob --blobHost 0.0.0.0 --blobPort 10000 --skipApiVersionCheck --inMemoryPersistence --loose
+    ports:
+      - 10000:10000
+  keyv_fake_gcs:
+    image: fsouza/fake-gcs-server:1.56.1@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef
+    command: -scheme http -port 4443 -backend memory -public-host localhost:4443
+    ports:
+      - 4443:4443
   keyv_dynamo:
     image: amazon/dynamodb-local:3.3.2@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
     ports:
