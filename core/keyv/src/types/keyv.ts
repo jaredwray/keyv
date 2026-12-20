@@ -153,7 +153,9 @@ export type KeyvEntry<Value = KeyvAny> = {
 	 */
 	value: Value;
 	/**
-	 * Time to live in milliseconds.
+	 * Time to live in milliseconds. `undefined` uses the default `ttl` of the instance, and
+	 * `Infinity` means no expiry. A value of zero or less means that the entry is already
+	 * expired: Keyv deletes the key and does not write the value.
 	 */
 	ttl?: number;
 };
@@ -196,6 +198,7 @@ export type KeyvOptions = {
 	store?: KeyvStorageAdapter | Map<KeyvAny, KeyvAny> | KeyvAny;
 	/**
 	 * Default TTL in milliseconds. Can be overridden by specifying a TTL on `.set()`.
+	 * A value of zero or less means that there is no default TTL.
 	 * @default undefined
 	 */
 	ttl?: number;

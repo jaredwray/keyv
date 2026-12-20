@@ -681,7 +681,9 @@ These changes don't cause compile errors, and most of them don't throw. Check yo
 - **A `Map` holds different entries.** A `Map` store now holds `{ value, expires }` objects under `namespace::key`, or under the bare key when there is no namespace. v5 stored serialized strings under `keyv:key`. Code that reads the `Map` directly must change.
 - **Array results are always truthy.** `deleteMany` and `delete([...])` return `boolean[]`, so `if (await keyv.deleteMany(keys))` is always true. Check `results.every(Boolean)` instead.
 - **Deleting an expired entry returns `false`.** `delete` and `deleteMany` still remove an entry whose TTL has passed but that the store hasn't cleaned up yet, and report it as missing, as `get` and `has` do. v5 returned `true` whenever the store still held the entry.
-- **A TTL of zero or less means no TTL.** v5 treated only `0` that way. Fractional TTLs are rounded up to the next millisecond.
+- **A TTL of zero or less deletes the key.** `set(key, value, 0)` and a `setMany` entry with `ttl: 0` delete the key and write nothing. In v5, a TTL of `0` kept the entry with no expiry, and a negative TTL wrote an entry that was already expired. For no expiry, pass `undefined`, or pass `Infinity` to override a default `ttl`. Keyv 6.0.0 to 6.2.0 kept the entry with no expiry for a TTL of zero or less.
+- **The `ttl` option accepts zero or less as no default TTL.** `new Keyv({ ttl: 0 })` has no default TTL, as in v5. A negative `ttl` option has the same result. In v5, it made each entry expire at once.
+- **Fractional TTLs are rounded up.** Keyv rounds a fractional TTL up to the next millisecond.
 - **Empty-string keys are rejected.** `set('', value)` and `delete('')` return `false`, and `get('')` returns `undefined`.
 - **Symbols can't be stored.** `set(key, Symbol())` emits `error`, so it rejects when no listener is attached and returns `false` when one is.
 - **`has()` reads the value.** With `checkExpired` on, which is the default, `has` reads and decodes the entry so it can skip expired values.
