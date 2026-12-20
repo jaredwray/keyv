@@ -35,6 +35,32 @@ class RawKeyv extends Keyv {
 	}
 }
 
+/**
+ * Gives the bucket with a `file` that does a write immediately before a download. This is the
+ * sequence when a different client replaces the object between the two calls of a read.
+ * @param write - The write of the different client.
+ * @param times - The number of downloads that the write comes before.
+ */
+function replaceBeforeDownload(write: () => Promise<void>, times: number): Bucket {
+	let left = times;
+	const racing = Object.create(bucket) as Bucket;
+	racing.file = (name, options) => {
+		const file = bucket.file(name, options);
+		if (options?.generation !== undefined && left > 0) {
+			left--;
+			const download = file.download.bind(file);
+			file.download = (async () => {
+				await write();
+				return download();
+			}) as typeof file.download;
+		}
+
+		return file;
+	};
+
+	return racing;
+}
+
 describe("GcsProvider contract", () => {
 	// fake-gcs-server ignores `ifGenerationMatch` on DELETE, so the emulator cannot prove the
 	// conditional delete. Cloud Storage honors it.
@@ -92,6 +118,38 @@ describe("GcsProvider", () => {
 		const [metadata] = await bucket.file(key).getMetadata();
 		expect(metadata.customTime).toBeUndefined();
 		expect(metadata.cacheControl).toBe("no-store");
+	});
+
+	it("stores an entry whose expiry is after the year 9999, without customTime", async () => {
+		const adapter = store();
+		const key = uniqueName("far-expiry");
+		// The last millisecond of the year 9999 is 253402300799999.
+		expect(await adapter.set(key, "value", 253_402_300_800_000)).toBe(true);
+		expect(await adapter.set(`${key}-max`, "value", Number.MAX_SAFE_INTEGER)).toBe(true);
+		expect(await adapter.get(key)).toBe("value");
+		expect(await adapter.get(`${key}-max`)).toBe("value");
+		const [metadata] = await bucket.file(adapter.formatKey(key)).getMetadata();
+		expect(metadata.customTime).toBeUndefined();
+	});
+
+	it("get gives the new value when a write replaces the object during the read", async () => {
+		const key = uniqueName("replaced");
+		const putOptions = { metadata: {}, contentType: "text/plain" };
+		const writer = new GcsProvider({ bucket });
+		await writer.put(key, "old", putOptions);
+		const racing = replaceBeforeDownload(() => writer.put(key, "new", putOptions), 1);
+		expect((await new GcsProvider({ bucket: racing }).get(key))?.body).toBe("new");
+	});
+
+	it("get throws when a write replaces the object during each read", async () => {
+		const key = uniqueName("replaced");
+		const putOptions = { metadata: {}, contentType: "text/plain" };
+		const writer = new GcsProvider({ bucket });
+		await writer.put(key, "old", putOptions);
+		const racing = replaceBeforeDownload(() => writer.put(key, "new", putOptions), Infinity);
+		await expect(new GcsProvider({ bucket: racing }).get(key)).rejects.toMatchObject({
+			status: 404,
+		});
 	});
 
 	it("emits the error of a missing bucket on a write", async () => {

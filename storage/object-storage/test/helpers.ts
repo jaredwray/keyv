@@ -91,6 +91,7 @@ export const hardKeys = [
 	"tab\tand\nnewline",
 	"",
 	"lone-\uD800-surrogate",
+	"xml-\uFFFE-\uFFFF-noncharacters",
 ];
 
 /** Options for {@link providerContractTests}. */
@@ -247,6 +248,18 @@ export function adapterKeyTests(store: () => KeyvObjectStorage) {
 		for (const key of hardKeys) {
 			expect(listed.get(key)).toBe(`value of ${key}`);
 		}
+	});
+
+	it("deletes the hard keys with deleteMany and clear", async () => {
+		const adapter = store();
+		adapter.namespace = uniqueName("batch");
+		await adapter.setMany(hardKeys.map((key) => ({ key, value: "value" })));
+		expect(await adapter.deleteMany(hardKeys)).toEqual(hardKeys.map(() => true));
+		expect(await adapter.hasMany(hardKeys)).toEqual(hardKeys.map(() => false));
+
+		await adapter.setMany(hardKeys.map((key) => ({ key, value: "value" })));
+		await adapter.clear();
+		expect(await adapter.hasMany(hardKeys)).toEqual(hardKeys.map(() => false));
 	});
 
 	it("keeps a '../' key inside its namespace", async () => {

@@ -37,7 +37,12 @@ describe("key escape", () => {
 			expect(escaped.split("/")).not.toContain(".");
 			expect(escaped.split("/")).not.toContain("..");
 			const unsafe = [...escaped].filter(
-				(character) => character < " " || character === "\u007F" || character === "\\",
+				(character) =>
+					character < " " ||
+					character === "\u007F" ||
+					character === "\\" ||
+					character === "\uFFFE" ||
+					character === "\uFFFF",
 			);
 			expect(unsafe).toEqual([]);
 			expect(escaped).not.toMatch(/[./]$/);

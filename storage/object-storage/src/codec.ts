@@ -23,7 +23,7 @@ const hex = (code: number, width: number) => code.toString(16).toUpperCase().pad
 
 /**
  * Escapes the characters that object storage services reject or change: `%`, `\`, control
- * characters, and lone surrogates.
+ * characters, lone surrogates, and the characters U+FFFE and U+FFFF.
  */
 function escapeCharacters(value: string): string {
 	let result = "";
@@ -42,6 +42,12 @@ function escapeCharacters(value: string): string {
 		}
 
 		if (code >= 0xdc_00 && code <= 0xdf_ff) {
+			result += `%u${hex(code, 4)}`;
+			continue;
+		}
+
+		if (code === 0xff_fe || code === 0xff_ff) {
+			// XML does not permit these characters, so an XML request or response with them fails.
 			result += `%u${hex(code, 4)}`;
 			continue;
 		}

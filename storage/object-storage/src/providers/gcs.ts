@@ -37,6 +37,12 @@ function statusOf(error: unknown): number {
 	return Number(value?.status ?? value?.code);
 }
 
+/** The last millisecond of the year 9999. Cloud Storage rejects a `customTime` after this time. */
+const MAX_CUSTOM_TIME = 253_402_300_799_999;
+
+/** The maximum number of times that `get` reads an object that a write replaces during the read. */
+const MAX_GET_ATTEMPTS = 3;
+
 type GcsMetadata = { metadata?: Record<string, unknown> | null; generation?: string | number };
 
 /**
@@ -70,19 +76,24 @@ export class GcsProvider implements ObjectStorageProvider {
 	}
 
 	public async get(key: string): Promise<ObjectStorageObject | undefined> {
-		try {
-			const [metadata] = await this._bucket.file(key).getMetadata();
-			const head = toHead(metadata);
-			// Read the same generation, so the body and the metadata agree.
-			const file = this._bucket.file(key, { generation: head.version });
-			const [contents] = await file.download();
-			return { ...head, body: new TextDecoder().decode(contents) };
-		} catch (error) {
-			if (statusOf(error) === 404) {
+		for (let attempt = 1; ; attempt++) {
+			const head = await this.head(key);
+			if (head === undefined) {
 				return undefined;
 			}
 
-			throw error;
+			try {
+				// Read the same generation, so the body and the metadata agree.
+				const file = this._bucket.file(key, { generation: head.version });
+				const [contents] = await file.download();
+				return { ...head, body: new TextDecoder().decode(contents) };
+			} catch (error) {
+				// A write replaced the object after the metadata call, so this generation is gone.
+				// The key still has a value. Read the new generation.
+				if (statusOf(error) !== 404 || attempt >= MAX_GET_ATTEMPTS) {
+					throw error;
+				}
+			}
 		}
 	}
 
@@ -101,7 +112,7 @@ export class GcsProvider implements ObjectStorageProvider {
 
 	public async put(key: string, body: string, options: ObjectStoragePutOptions): Promise<void> {
 		const customTime =
-			this._setCustomTime && options.expires !== undefined
+			this._setCustomTime && options.expires !== undefined && options.expires <= MAX_CUSTOM_TIME
 				? new Date(options.expires).toISOString()
 				: undefined;
 		await this._bucket.file(key).save(body, {

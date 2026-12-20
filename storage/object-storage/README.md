@@ -125,7 +125,7 @@ const bucket = new Storage().bucket('my-cache');
 const store = new KeyvObjectStorage({ provider: new GcsProvider({ bucket }) });
 ```
 
-The Node.js SDK has no batch delete, so `deleteMany` and `clear` delete the objects one by one, with no more than `concurrency` calls at the same time. A read makes two calls: one for the metadata and one for the body of the same generation.
+The Node.js SDK has no batch delete, so `deleteMany` and `clear` delete the objects one by one, with no more than `concurrency` calls at the same time. A read makes two calls: one for the metadata and one for the body of the same generation. If a write replaces the object between the two calls, the provider reads again, for a maximum of three times.
 
 Cloud Storage accepts approximately one write each second to the same object name. Do not use it for a key that changes many times each second.
 
@@ -194,7 +194,7 @@ An expired object that the adapter never reads again stays in the bucket. Add a 
 | Amazon S3 | An expiration rule on the key prefix, N days after creation |
 | Cloudflare R2 | An object lifecycle rule on the key prefix, N days after creation |
 | Azure Blob Storage | A lifecycle management rule that deletes blobs N days after modification |
-| Google Cloud Storage | A `Delete` rule with `daysSinceCustomTime`. The provider sets `customTime` to the expiry of each object with a TTL |
+| Google Cloud Storage | A `Delete` rule with `daysSinceCustomTime`. The provider sets `customTime` to the expiry of each object with a TTL. It does not set `customTime` for an expiry after the year 9999 |
 
 If versioning or soft delete is on for the bucket, the service keeps deleted data. Turn these features off for a cache bucket, or add a rule for old versions.
 
@@ -211,7 +211,7 @@ There is no default namespace. `clear()` deletes all objects under `<keyPrefix><
 ## How Values Are Stored
 
 - Each entry is one object. The body is the value. Keyv gives the value as a serialized string, and the adapter stores it as UTF-8 text.
-- The adapter escapes `%`, `\`, control characters, and lone surrogates in the key, and the `.` and `..` path segments. Thus each key gives a valid object key, and a key such as `../x` cannot get out of its namespace.
+- The adapter escapes `%`, `\`, control characters, lone surrogates, and the characters U+FFFE and U+FFFF in the key, and the `.` and `..` path segments. Thus each key gives a valid object key, and a key such as `../x` cannot get out of its namespace.
 - The metadata `keyvexpires` holds the expiry in Unix milliseconds. The adapter writes it only for an entry with a TTL.
 - When Keyv serialization is off, the adapter stores other values as JSON. The metadata `keyvkind` tells how to read them.
 - The content type is `text/plain; charset=utf-8`. Use the `contentType` option to change it.
