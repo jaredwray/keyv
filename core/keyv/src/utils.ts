@@ -9,14 +9,14 @@ export function isDataExpired<Value>(data: KeyvValue<Value>): boolean {
 
 /**
  * Calculate an absolute expiry timestamp from a TTL value, in whole milliseconds.
- * Returns `undefined` when `ttl` is absent, zero, negative, or non-finite
- * (meaning "no expiry").
+ * Returns `undefined` (no expiry) when `ttl` is absent or is not a finite number.
+ * Call this only for an entry that is written. For a TTL of zero or less, see {@link isTtlExpired}.
  *
  * @param ttl - Time-to-live in milliseconds, or `undefined`
  * @returns Absolute expiry timestamp (ms since epoch), or `undefined`
  */
 export function calculateExpires(ttl: number | undefined): number | undefined {
-	if (typeof ttl !== "number" || ttl <= 0 || !Number.isFinite(ttl)) {
+	if (typeof ttl !== "number" || !Number.isFinite(ttl)) {
 		return undefined;
 	}
 
@@ -40,8 +40,15 @@ export function toStoreExpires(expires: number | undefined): number | undefined 
 }
 
 /**
- * Resolve a TTL value by falling back to a default when none is given,
- * then normalising zero, negative, or non-finite values to `undefined` (meaning "no expiry").
+ * Resolve the TTL of a write. An explicit `ttl` is used first. Without one, `defaultTtl` is used.
+ *
+ * - `undefined` means no expiry. This is the result when there is no TTL, and for `NaN`,
+ *   `Infinity`, and a value that is not a number.
+ * - A positive number is the TTL in milliseconds.
+ * - An explicit `ttl` of zero or less is returned as it is. It means that the entry is already
+ *   expired (see {@link isTtlExpired}).
+ *
+ * A `defaultTtl` of zero or less means that there is no default TTL.
  *
  * @param ttl - Explicit TTL in milliseconds, or `undefined`
  * @param defaultTtl - Fallback TTL (typically `Keyv._ttl`), or `undefined`
@@ -51,12 +58,28 @@ export function resolveTtl(
 	ttl: number | undefined,
 	defaultTtl: number | undefined,
 ): number | undefined {
-	const resolved = ttl ?? defaultTtl;
-	if (resolved === undefined || resolved <= 0 || !Number.isFinite(resolved)) {
+	if (ttl === undefined || ttl === null) {
+		return typeof defaultTtl === "number" && defaultTtl > 0 && Number.isFinite(defaultTtl)
+			? defaultTtl
+			: undefined;
+	}
+
+	if (typeof ttl !== "number" || Number.isNaN(ttl) || ttl === Number.POSITIVE_INFINITY) {
 		return undefined;
 	}
 
-	return resolved;
+	return ttl;
+}
+
+/**
+ * Check whether a resolved TTL means that the entry is already expired. A TTL of zero or less
+ * gives the entry no time to live, so Keyv deletes the key and does not write the entry.
+ *
+ * @param ttl - A TTL from {@link resolveTtl}
+ * @returns `true` when the TTL is zero or less
+ */
+export function isTtlExpired(ttl: number | undefined): boolean {
+	return typeof ttl === "number" && ttl <= 0;
 }
 
 /**

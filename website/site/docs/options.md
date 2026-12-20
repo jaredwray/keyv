@@ -45,7 +45,9 @@ Namespace for this instance. Keyv assigns it on the storage adapter so keys from
 Type: `number` (milliseconds)  
 Default: `undefined` (no expiry)
 
-Default time-to-live for `set()`. A per-call `ttl` overrides this. `0` and negative values are treated as no TTL.
+Default time-to-live for `set()`. A per-call `ttl` overrides this. A value of `0` or less means that there is no default TTL.
+
+This is different from a `ttl` of `0` or less on [`set()`](/docs/methods/), which deletes the key.
 
 ## `serialization`
 

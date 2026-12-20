@@ -17,6 +17,24 @@ await keyv.set("foo", "bar");
 await keyv.set("foo", "expires", 1000);
 ```
 
+The `ttl` argument has these meanings:
+
+| `ttl` | Result |
+| --- | --- |
+| `undefined` | Keyv uses the default [`ttl`](/docs/options/#ttl) of the instance. If there is no default, the key does not expire. |
+| `Infinity` | The key does not expire. Keyv does not use the default `ttl`. |
+| More than `0` | The key expires after that number of milliseconds. |
+| `0` or less | The entry is already expired. Keyv deletes the key and does not write the value. `set()` returns `true`. |
+
+```js
+const keyv = new Keyv({ ttl: 5000 });
+
+await keyv.set("foo", "bar", Infinity); // does not expire
+await keyv.set("foo", "bar", 0); // deletes 'foo'
+```
+
+Thus a calculated TTL such as `expiresAt - Date.now()` is safe. If the time is in the past, Keyv deletes the key. Keyv 6.0.0 to 6.2.0 kept the entry with no expiry when the TTL was zero or less.
+
 > [!WARNING]
 > `symbol` values cannot be serialized. Keyv emits `'error'` with `"symbol cannot be serialized"` and returns `false`. See [Events and Errors](/docs/events-and-errors/).
 
@@ -30,6 +48,8 @@ await keyv.setMany([
 	{ key: "b", value: 2 },
 ]);
 ```
+
+The `ttl` of each entry has the same meanings as the `ttl` of `.set()`. Keyv deletes the key of an entry that has a `ttl` of zero or less, and the result for that entry is `true`. If a key is in more than one entry, the last entry for that key decides the result.
 
 ## `.get(key)`
 
