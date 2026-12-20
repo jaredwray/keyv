@@ -136,6 +136,13 @@ export function providerContractTests(
 		expect(head?.version).toBe(object?.version);
 	});
 
+	it("keeps a leading byte order mark in the body", async () => {
+		const p = provider();
+		const key = uniqueName("bom");
+		await p.put(key, "\uFEFFvalue", putOptions);
+		expect((await p.get(key))?.body).toBe("\uFEFFvalue");
+	});
+
 	it("put replaces the body and the metadata", async () => {
 		const p = provider();
 		const key = uniqueName("object");

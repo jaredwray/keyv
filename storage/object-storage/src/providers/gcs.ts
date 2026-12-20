@@ -86,7 +86,9 @@ export class GcsProvider implements ObjectStorageProvider {
 				// Read the same generation, so the body and the metadata agree.
 				const file = this._bucket.file(key, { generation: head.version });
 				const [contents] = await file.download();
-				return { ...head, body: new TextDecoder().decode(contents) };
+				// Keep a leading U+FEFF. It is part of the stored string, not a byte order mark.
+				const body = new TextDecoder("utf-8", { ignoreBOM: true }).decode(contents);
+				return { ...head, body };
 			} catch (error) {
 				// A write replaced the object after the metadata call, so this generation is gone.
 				// The key still has a value. Read the new generation.

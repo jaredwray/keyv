@@ -49,7 +49,8 @@ function isMissingBlob(error: unknown): boolean {
 
 /** Reads a Node.js stream into a UTF-8 string. */
 async function readStream(stream: NodeJS.ReadableStream): Promise<string> {
-	const decoder = new TextDecoder();
+	// Keep a leading U+FEFF. It is part of the stored string, not a byte order mark.
+	const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 	let text = "";
 	for await (const part of stream) {
 		text += decoder.decode(part as Uint8Array, { stream: true });

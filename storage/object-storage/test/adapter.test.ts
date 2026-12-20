@@ -220,6 +220,7 @@ describe("batch methods", () => {
 			{ key: "c", value: "3" },
 		]);
 		expect(await adapter.deleteMany(["a", "x"])).toEqual([true, false]);
+		expect(await adapter.deleteMany(["b", "b"])).toEqual([true, false]);
 		await adapter.clear();
 		expect(await adapter.getMany(["b", "c"])).toEqual([undefined, undefined]);
 	});

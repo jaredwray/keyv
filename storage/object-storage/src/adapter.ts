@@ -300,7 +300,21 @@ export class KeyvObjectStorage extends Hookified implements KeyvStorageAdapter {
 	public async deleteMany(keys: string[]): Promise<boolean[]> {
 		const provider = this._provider;
 		if (!provider.deleteMany) {
-			return mapWithConcurrency(keys, this._concurrency, (key) => this.delete(key));
+			// Delete each key once. A repeated key gives `false`, as a second delete of the key does.
+			const unique = [...new Set(keys)];
+			const results = await mapWithConcurrency(unique, this._concurrency, (key) =>
+				this.delete(key),
+			);
+			const resultOf = new Map(unique.map((key, index) => [key, results[index] as boolean]));
+			const seen = new Set<string>();
+			return keys.map((key) => {
+				if (seen.has(key)) {
+					return false;
+				}
+
+				seen.add(key);
+				return resultOf.get(key) as boolean;
+			});
 		}
 
 		const objectKeys = keys.map((key) => this.formatKey(key));
