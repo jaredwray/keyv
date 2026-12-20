@@ -210,6 +210,8 @@ The object key is the `keyPrefix`, then the namespace and `namespaceSeparator`, 
 
 There is no default namespace. `clear()` deletes all objects under `<keyPrefix><namespace>::`. With no namespace, `clear()` deletes all objects under `keyPrefix`. **With no namespace and no `keyPrefix`, `clear()` deletes all objects in the bucket.** If the bucket holds other data, set a `keyPrefix` or a namespace.
 
+**Do not put the separator in a namespace.** The adapter does not escape the separator in a namespace, as the other Keyv adapters do not. Thus namespace `a` with key `b::x` and namespace `a::b` with key `x` use the same object. Also, `clear()` and `iterator()` of namespace `a` include the objects of namespace `a::b`.
+
 ## How Values Are Stored
 
 - Each entry is one object. The body is the value. Keyv gives the value as a serialized string, and the adapter stores it as UTF-8 text.
