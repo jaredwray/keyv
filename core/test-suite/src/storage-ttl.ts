@@ -2,6 +2,9 @@ import { faker } from "@faker-js/faker";
 import { delay } from "./helper.js";
 import type { StorageFn, StorageTestOptions, TestFunction } from "./types.js";
 
+/** The test context that a {@link TestFunction} gives to each test. */
+type TestContext = Parameters<Parameters<TestFunction>[1]>[0];
+
 /**
  * Registers expiry tests directly on the storage adapter: set with an absolute
  * `expires`, has and delete after expiry, and, unless `options.batch` is `false`,
@@ -34,12 +37,31 @@ const storageTtlTests = (test: TestFunction, store: StorageFn, options?: Storage
 		return s;
 	};
 
+	// A slow write or read can end after the deadline, and the entry can then be gone. Check the
+	// value only when the read ended before the deadline, so that a slow run does not fail.
+	const expectBeforeDeadline = async (
+		t: TestContext,
+		s: ReturnType<StorageFn>,
+		key: string,
+		expected: unknown,
+		expires: number,
+	): Promise<void> => {
+		const value = await s.get(key);
+		/* v8 ignore next 3 -- @preserve only a slow run ends the read after the deadline */
+		if (Date.now() >= expires) {
+			return;
+		}
+
+		t.expect(value).toBe(expected);
+	};
+
 	test("set(key, value, expires) expires after the deadline", async (t) => {
 		const s = await warmStore();
 		const key = faker.string.alphanumeric(10);
 		const value = faker.lorem.word();
-		await s.set(key, value, expiresIn(ttl));
-		t.expect(await s.get(key)).toBe(value);
+		const expires = expiresIn(ttl);
+		await s.set(key, value, expires);
+		await expectBeforeDeadline(t, s, key, value, expires);
 		await delay(expiryDelay);
 		t.expect(await s.get(key)).toBe(missingValue);
 	});
@@ -103,11 +125,12 @@ const storageTtlTests = (test: TestFunction, store: StorageFn, options?: Storage
 		const key2 = faker.string.alphanumeric(10);
 		const val1 = faker.lorem.word();
 		const val2 = faker.lorem.word();
+		const expires = expiresIn(ttl);
 		await s.setMany([
-			{ key: key1, value: val1, expires: expiresIn(ttl) },
+			{ key: key1, value: val1, expires },
 			{ key: key2, value: val2 },
 		]);
-		t.expect(await s.get(key1)).toBe(val1);
+		await expectBeforeDeadline(t, s, key1, val1, expires);
 		t.expect(await s.get(key2)).toBe(val2);
 		await delay(expiryDelay);
 		t.expect(await s.get(key1)).toBe(missingValue);
