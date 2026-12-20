@@ -140,7 +140,7 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	/**
 	 * The number of `error` events that the storage adapter emitted. Some adapters do not reject
 	 * when an operation fails: they emit `error` and resolve. Keyv compares this count before and
-	 * after a store call to find such a failure.
+	 * after a store call to find that the call possibly failed (see {@link deleteExpired}).
 	 */
 	private _storeErrors = 0;
 
@@ -680,9 +680,9 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 		if (isTtlExpired(data.ttl)) {
 			// The entry is already expired. Delete the key so that an earlier value does not stay.
 			// Keyv does not write the value, thus it does not examine the value.
-			const { failed } = await this.deleteKey(data.key);
+			const notDeleted = await this.deleteExpired([data.key], false);
 			await this.hookWithDeprecated(KeyvHooks.AFTER_SET, { key, value: undefined, ttl });
-			return !failed;
+			return notDeleted.length === 0;
 		}
 
 		if (typeof data.value === "symbol") {
@@ -807,12 +807,10 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 			}
 
 			if (expiredKeys.size > 0) {
-				const { failed } = await this.deleteKeys([...expiredKeys]);
-				if (failed) {
-					for (const [index, entry] of entries.entries()) {
-						if (expiredKeys.has(entry.key)) {
-							results[index] = false;
-						}
+				const notDeleted = new Set(await this.deleteExpired([...expiredKeys], true));
+				for (const [index, entry] of entries.entries()) {
+					if (notDeleted.has(entry.key)) {
+						results[index] = false;
 					}
 				}
 			}
@@ -1245,18 +1243,54 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	}
 
 	/**
+	 * Deletes the keys of a write that is already expired, with the delete hooks and telemetry.
+	 *
+	 * Some adapters do not reject when a delete fails: they emit `error` and resolve to `false`,
+	 * which is also the result for a key that does not exist. An `error` event has no link to an
+	 * operation, thus it can also come from a different call. When the store emits `error` during
+	 * the delete, Keyv asks the store which keys it still holds.
+	 * @param {string[]} keys the keys to delete. They must be sanitized and must not be empty.
+	 * @param {boolean} many `true` to delete with {@link deleteKeys}, `false` to delete the one
+	 * key with {@link deleteKey}
+	 * @returns {Promise<string[]>} the keys that Keyv did not delete
+	 */
+	private async deleteExpired(keys: string[], many: boolean): Promise<string[]> {
+		let storeErrors = this._storeErrors;
+		const { failed } = many ? await this.deleteKeys(keys) : await this.deleteKey(keys[0]);
+		if (failed) {
+			return keys;
+		}
+
+		if (this._storeErrors === storeErrors) {
+			return [];
+		}
+
+		storeErrors = this._storeErrors;
+		try {
+			const held = await this._store.hasMany(keys);
+			// A second `error` means that the answer of the store is not reliable.
+			if (this._storeErrors === storeErrors) {
+				return keys.filter((_key, index) => held[index]);
+			}
+		} catch (error) {
+			this.emit(KeyvEvents.ERROR, error);
+		}
+
+		return keys;
+	}
+
+	/**
 	 * Deletes one key from the store. Fires the delete hooks and the telemetry events.
 	 * The key must be sanitized and must not be empty.
 	 * @param {string} key the key to delete
 	 * @returns `result` is `true` if the key held a value that had not expired. `failed` is `true`
-	 * if the store rejected or emitted `error`, which `result` does not show.
+	 * if the store rejected, which `result` does not show.
 	 */
 	private async deleteKey(key: string): Promise<{ result: boolean; failed: boolean }> {
 		await this.hookWithDeprecated(KeyvHooks.BEFORE_DELETE, { key });
 
 		let result = true;
 		let failed = false;
-		const storeErrors = this._storeErrors;
 
 		try {
 			result = await this._store.delete(key);
@@ -1265,10 +1299,6 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 			failed = true;
 			this.emit(KeyvEvents.ERROR, error);
 			this.emitTelemetry(KeyvEvents.STAT_ERROR, key);
-		}
-
-		if (this._storeErrors !== storeErrors) {
-			failed = true;
 		}
 
 		await this.hookWithDeprecated(KeyvHooks.AFTER_DELETE, {
@@ -1285,8 +1315,7 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	 * The keys must be sanitized and must not be empty.
 	 * @param {string[]} keys the keys to delete
 	 * @returns `results` has one boolean for each key, `true` if the key held a value that had
-	 * not expired. `failed` is `true` if the store rejected or emitted `error`, which `results`
-	 * does not show.
+	 * not expired. `failed` is `true` if the store rejected, which `results` does not show.
 	 */
 	private async deleteKeys(keys: string[]): Promise<{ results: boolean[]; failed: boolean }> {
 		await this.hookWithDeprecated(KeyvHooks.BEFORE_DELETE_MANY, { keys });
@@ -1295,7 +1324,6 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 
 		let results: boolean[];
 		let failed = false;
-		const storeErrors = this._storeErrors;
 
 		try {
 			results = await this._store.deleteMany(keys);
@@ -1305,10 +1333,6 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 			this.emit(KeyvEvents.ERROR, error);
 			this.emitTelemetry(KeyvEvents.STAT_ERROR, keys);
 			results = keys.map(() => false);
-		}
-
-		if (this._storeErrors !== storeErrors) {
-			failed = true;
 		}
 
 		await this.hookWithDeprecated(KeyvHooks.AFTER_DELETE_MANY, { keys, values: results });

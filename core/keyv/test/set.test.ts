@@ -6,6 +6,7 @@ import { createStore } from "./test-utils.js";
 
 // An adapter reports a failed delete in one of two ways. Some adapters, such as `@keyv/redis`,
 // emit `error` and resolve to `false`, which is also the result for a key that does not exist.
+// Keyv then asks the store if it still holds the key, and that call can fail too.
 const failedDeletes = [
 	{
 		name: "rejects",
@@ -16,6 +17,23 @@ const failedDeletes = [
 	{
 		name: "emits error and resolves",
 		fail: async (adapter: KeyvMemoryAdapter, error: Error) => {
+			adapter.emit("error", error);
+		},
+	},
+	{
+		name: "emits error and resolves, and store.hasMany emits error",
+		fail: async (adapter: KeyvMemoryAdapter, error: Error) => {
+			adapter.hasMany = async (keys: string[]) => {
+				adapter.emit("error", error);
+				return keys.map(() => false);
+			};
+			adapter.emit("error", error);
+		},
+	},
+	{
+		name: "emits error and resolves, and store.hasMany rejects",
+		fail: async (adapter: KeyvMemoryAdapter, error: Error) => {
+			adapter.hasMany = vi.fn().mockRejectedValue(error);
 			adapter.emit("error", error);
 		},
 	},
@@ -445,13 +463,14 @@ describe("setMany", () => {
 		"setMany returns false for the entries with a ttl of zero or less if store.deleteMany $name",
 		async ({ fail }) => {
 			const adapter = new KeyvMemoryAdapter(new Map());
+			const keyv = new Keyv({ store: adapter });
+			const errorHandler = vi.fn();
+			keyv.on("error", errorHandler);
+			await keyv.set("b", "old");
 			adapter.deleteMany = async (keys: string[]) => {
 				await fail(adapter, new Error("store deleteMany error"));
 				return keys.map(() => false);
 			};
-			const keyv = new Keyv({ store: adapter });
-			const errorHandler = vi.fn();
-			keyv.on("error", errorHandler);
 
 			const result = await keyv.setMany([
 				{ key: "a", value: "1" },
@@ -463,4 +482,28 @@ describe("setMany", () => {
 			expect(errorHandler).toHaveBeenCalledWith(new Error("store deleteMany error"));
 		},
 	);
+
+	test("a ttl of 0 returns true if the store emits an error from a different operation and deletes the key", async () => {
+		const adapter = new KeyvMemoryAdapter(new Map());
+		const keyv = new Keyv({ store: adapter });
+		keyv.on("error", () => {});
+		await keyv.setMany([
+			{ key: "a", value: "old" },
+			{ key: "b", value: "old" },
+		]);
+		const emitOtherError = <Args extends unknown[], Result>(
+			method: (...args: Args) => Promise<Result>,
+		) => {
+			return async (...args: Args) => {
+				adapter.emit("error", new Error("error from a different operation"));
+				return method.apply(adapter, args);
+			};
+		};
+		adapter.delete = emitOtherError(adapter.delete);
+		adapter.deleteMany = emitOtherError(adapter.deleteMany);
+
+		expect(await keyv.set("a", "new", 0)).toBe(true);
+		expect(await keyv.setMany([{ key: "b", value: "new", ttl: 0 }])).toEqual([true]);
+		expect(await keyv.has(["a", "b"])).toEqual([false, false]);
+	});
 });
