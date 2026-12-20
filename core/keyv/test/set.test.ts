@@ -4,6 +4,41 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import Keyv, { KeyvMemoryAdapter, type KeyvStorageAdapter } from "../src/index.js";
 import { createStore } from "./test-utils.js";
 
+// An adapter reports a failed delete in one of two ways. Some adapters, such as `@keyv/redis`,
+// emit `error` and resolve to `false`, which is also the result for a key that does not exist.
+// Keyv then asks the store if it still holds the key, and that call can fail too.
+const failedDeletes = [
+	{
+		name: "rejects",
+		fail: async (_adapter: KeyvMemoryAdapter, error: Error) => {
+			throw error;
+		},
+	},
+	{
+		name: "emits error and resolves",
+		fail: async (adapter: KeyvMemoryAdapter, error: Error) => {
+			adapter.emit("error", error);
+		},
+	},
+	{
+		name: "emits error and resolves, and store.hasMany emits error",
+		fail: async (adapter: KeyvMemoryAdapter, error: Error) => {
+			adapter.hasMany = async (keys: string[]) => {
+				adapter.emit("error", error);
+				return keys.map(() => false);
+			};
+			adapter.emit("error", error);
+		},
+	},
+	{
+		name: "emits error and resolves, and store.hasMany rejects",
+		fail: async (adapter: KeyvMemoryAdapter, error: Error) => {
+			adapter.hasMany = vi.fn().mockRejectedValue(error);
+			adapter.emit("error", error);
+		},
+	},
+];
+
 describe("Keyv", async () => {
 	type TestData = {
 		key: string;
@@ -133,16 +168,69 @@ describe("ttl", () => {
 		tk.reset();
 	});
 
-	test('.set(key, val, ttl) where ttl is "0" overwrites default ttl option and sets key to never expire', async () => {
+	test(".set(key, val, ttl) where ttl is Infinity overwrites default ttl option and sets key to never expire", async () => {
 		const startTime = Date.now();
 		tk.freeze(startTime);
 		const store = new Map();
 		const keyv = new Keyv({ store, ttl: 200 });
-		await keyv.set("foo", "bar", 0);
+		await keyv.set("foo", "bar", Number.POSITIVE_INFINITY);
 		expect(await keyv.get("foo")).toBe("bar");
 		tk.freeze(startTime + 250);
 		expect(await keyv.get("foo")).toBe("bar");
 		tk.reset();
+	});
+
+	test.each([0, -1, -1000, Number.NEGATIVE_INFINITY])(
+		".set(key, val, ttl) where ttl is %s overwrites default ttl option and deletes the key",
+		async (ttl) => {
+			const store = new Map();
+			const keyv = new Keyv({ store, ttl: 200 });
+			await keyv.set("foo", "old");
+			expect(await keyv.set("foo", "new", ttl)).toBe(true);
+			expect(await keyv.has("foo")).toBe(false);
+			expect(await keyv.get("foo")).toBeUndefined();
+			expect(store.size).toBe(0);
+		},
+	);
+
+	test(".set(key, val, ttl) where ttl is 0 returns true and stores nothing for a key that does not exist", async () => {
+		const store = new Map();
+		const keyv = new Keyv({ store });
+		expect(await keyv.set("foo", "bar", 0)).toBe(true);
+		expect(store.size).toBe(0);
+	});
+
+	test.each(failedDeletes)(
+		".set(key, val, ttl) where ttl is 0 returns false and emits error if store.delete $name",
+		async ({ fail }) => {
+			const adapter = new KeyvMemoryAdapter(new Map());
+			const keyv = new Keyv({ store: adapter });
+			const errorHandler = vi.fn();
+			keyv.on("error", errorHandler);
+			await keyv.set("foo", "old");
+			adapter.delete = async () => {
+				await fail(adapter, new Error("store delete error"));
+				return false;
+			};
+
+			expect(await keyv.set("foo", "bar", 0)).toBe(false);
+			expect(errorHandler).toHaveBeenCalledWith(new Error("store delete error"));
+		},
+	);
+
+	test("a ttl of 0 deletes the key and does not examine the value", async () => {
+		const keyv = new Keyv();
+		const errorHandler = vi.fn();
+		keyv.on("error", errorHandler);
+		await keyv.setMany([
+			{ key: "foo", value: "old" },
+			{ key: "bar", value: "old" },
+		]);
+
+		expect(await keyv.set("foo", Symbol("test"), 0)).toBe(true);
+		expect(await keyv.setMany([{ key: "bar", value: Symbol("test"), ttl: 0 }])).toEqual([true]);
+		expect(await keyv.has(["foo", "bar"])).toEqual([false, false]);
+		expect(errorHandler).not.toHaveBeenCalled();
 	});
 
 	test("should be able to set the ttl as default option and then property", async () => {
@@ -273,5 +361,149 @@ describe("setMany", () => {
 		expect(result).toEqual([true, true]);
 		expect(await keyv.get("k1")).toBe("v1");
 		expect(await keyv.get("k2")).toBe("v2");
+	});
+
+	test("setMany writes the live entries and deletes the entries with a ttl of zero or less", async () => {
+		const adapter = new KeyvMemoryAdapter(new Map());
+		const setMany = vi.spyOn(adapter, "setMany");
+		const keyv = new Keyv({ store: adapter });
+		await keyv.set("b", "old");
+		await keyv.set("c", "old");
+		setMany.mockClear();
+
+		const result = await keyv.setMany([
+			{ key: "a", value: "1" },
+			{ key: "b", value: "2", ttl: 0 },
+			{ key: "c", value: "3", ttl: -5 },
+			{ key: "d", value: "4", ttl: 1000 },
+		]);
+
+		expect(result).toEqual([true, true, true, true]);
+		expect(await keyv.get(["a", "b", "c", "d"])).toEqual(["1", undefined, undefined, "4"]);
+		expect(setMany).toHaveBeenCalledOnce();
+		expect(setMany.mock.calls[0][0].map((entry) => entry.key)).toEqual(["a", "d"]);
+	});
+
+	test("setMany does not call store.setMany when each entry has a ttl of zero or less", async () => {
+		const adapter = new KeyvMemoryAdapter(new Map());
+		const setMany = vi.spyOn(adapter, "setMany");
+		const keyv = new Keyv({ store: adapter });
+		await keyv.set("a", "old");
+		setMany.mockClear();
+
+		const result = await keyv.setMany([
+			{ key: "a", value: "1", ttl: 0 },
+			{ key: "b", value: "2", ttl: -1 },
+		]);
+
+		expect(result).toEqual([true, true]);
+		expect(await keyv.has(["a", "b"])).toEqual([false, false]);
+		expect(setMany).not.toHaveBeenCalled();
+	});
+
+	test.each([
+		{ storeResult: [true, false], expected: [true, true, false] },
+		{ storeResult: undefined, expected: [true, true, true] },
+	])(
+		"setMany gives each live entry its result when store.setMany returns $storeResult",
+		async ({ storeResult, expected }) => {
+			const adapter = new KeyvMemoryAdapter(new Map());
+			adapter.setMany = vi.fn().mockResolvedValue(storeResult);
+			const keyv = new Keyv({ store: adapter });
+
+			const result = await keyv.setMany([
+				{ key: "a", value: "1" },
+				{ key: "b", value: "2", ttl: 0 },
+				{ key: "c", value: "3" },
+			]);
+
+			expect(result).toEqual(expected);
+		},
+	);
+
+	test("setMany uses the last entry of a key to write or delete that key", async () => {
+		const adapter = new KeyvMemoryAdapter(new Map());
+		const setMany = vi.spyOn(adapter, "setMany");
+		const keyv = new Keyv({ store: adapter });
+		await keyv.set("expiredLast", "old");
+
+		const result = await keyv.setMany([
+			{ key: "liveLast", value: "1", ttl: 0 },
+			{ key: "liveLast", value: "2" },
+			{ key: "expiredLast", value: "1" },
+			{ key: "expiredLast", value: "2", ttl: 0 },
+		]);
+
+		expect(result).toEqual([true, true, true, true]);
+		expect(await keyv.get("liveLast")).toBe("2");
+		expect(await keyv.has("expiredLast")).toBe(false);
+		// Keyv does not write a value that the same call deletes.
+		expect(setMany.mock.calls.flatMap(([entries]) => entries.map((entry) => entry.key))).toEqual([
+			"liveLast",
+		]);
+	});
+
+	test("setMany deletes the entries with a ttl of zero or less if store.setMany throws", async () => {
+		const adapter = new KeyvMemoryAdapter(new Map());
+		const keyv = new Keyv({ store: adapter });
+		keyv.on("error", () => {});
+		await keyv.set("b", "old");
+		adapter.setMany = vi.fn().mockRejectedValue(new Error("store setMany failure"));
+
+		const result = await keyv.setMany([
+			{ key: "a", value: "1" },
+			{ key: "b", value: "2", ttl: 0 },
+		]);
+
+		expect(result).toEqual([false, true]);
+		expect(await keyv.has("b")).toBe(false);
+	});
+
+	test.each(failedDeletes)(
+		"setMany returns false for the entries with a ttl of zero or less if store.deleteMany $name",
+		async ({ fail }) => {
+			const adapter = new KeyvMemoryAdapter(new Map());
+			const keyv = new Keyv({ store: adapter });
+			const errorHandler = vi.fn();
+			keyv.on("error", errorHandler);
+			await keyv.set("b", "old");
+			adapter.deleteMany = async (keys: string[]) => {
+				await fail(adapter, new Error("store deleteMany error"));
+				return keys.map(() => false);
+			};
+
+			const result = await keyv.setMany([
+				{ key: "a", value: "1" },
+				{ key: "b", value: "2", ttl: 0 },
+			]);
+
+			expect(result).toEqual([true, false]);
+			expect(await keyv.get("a")).toBe("1");
+			expect(errorHandler).toHaveBeenCalledWith(new Error("store deleteMany error"));
+		},
+	);
+
+	test("a ttl of 0 returns true if the store emits an error from a different operation and deletes the key", async () => {
+		const adapter = new KeyvMemoryAdapter(new Map());
+		const keyv = new Keyv({ store: adapter });
+		keyv.on("error", () => {});
+		await keyv.setMany([
+			{ key: "a", value: "old" },
+			{ key: "b", value: "old" },
+		]);
+		const emitOtherError = <Args extends unknown[], Result>(
+			method: (...args: Args) => Promise<Result>,
+		) => {
+			return async (...args: Args) => {
+				adapter.emit("error", new Error("error from a different operation"));
+				return method.apply(adapter, args);
+			};
+		};
+		adapter.delete = emitOtherError(adapter.delete);
+		adapter.deleteMany = emitOtherError(adapter.deleteMany);
+
+		expect(await keyv.set("a", "new", 0)).toBe(true);
+		expect(await keyv.setMany([{ key: "b", value: "new", ttl: 0 }])).toEqual([true]);
+		expect(await keyv.has(["a", "b"])).toEqual([false, false]);
 	});
 });

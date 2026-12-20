@@ -42,6 +42,8 @@ Default: `undefined`
 
 Default TTL in milliseconds. `0` and negative values become `undefined` (never expires). Override per call with `set(key, value, ttl)`.
 
+A `ttl` of `0` or less on `set()` is different: it deletes the key. See [`.set()`](/docs/methods/).
+
 ```js
 const keyv = new Keyv({ ttl: 5000 });
 keyv.ttl = undefined;

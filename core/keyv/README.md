@@ -350,6 +350,8 @@ keyv.onHook(KeyvHooks.BEFORE_SET, (data) => {
 
 Now this key will have `prefix-` added to it before it is set.
 
+When the `ttl` is zero or less, `set()` deletes the key. The delete hooks fire between `BEFORE_SET` and `AFTER_SET`. `AFTER_SET` gets `value: undefined`, because Keyv did not write a value.
+
 ## Delete Hooks
 
 In the `BEFORE_DELETE` and `AFTER_DELETE` hooks, the value could be a single item or an `Array`. This is based on the fact that `delete` can accept a single key or an `Array` of keys.
@@ -843,6 +845,8 @@ Default: `undefined`
 
 Default TTL. Can be overridden by specififying a TTL on `.set()`.
 
+A value of zero or less means that there is no default TTL. This is different from a TTL of zero or less on `.set()`, which deletes the key.
+
 ## options.compression
 
 Type: `KeyvCompressionAdapter`<br />
@@ -902,11 +906,33 @@ Set a value.
 
 By default keys are persistent. You can set an expiry TTL in milliseconds. A fractional TTL is rounded up to a whole millisecond, since stores such as PostgreSQL and Redis only accept whole-millisecond expiry times.
 
-Returns a promise which resolves to `true`.
+The `ttl` argument has these meanings:
+
+| `ttl` | Result |
+| --- | --- |
+| `undefined` | Keyv uses the default [`ttl`](#optionsttl) of the instance. If there is no default, the key does not expire. |
+| `Infinity` | The key does not expire. Keyv does not use the default `ttl`. |
+| More than `0` | The key expires after that number of milliseconds. |
+| `0` or less | The entry is already expired. Keyv deletes the key and does not write the value. |
+
+```js
+const keyv = new Keyv({ ttl: 5000 });
+
+await keyv.set('foo', 'bar'); // expires after 5 seconds
+await keyv.set('foo', 'bar', 1000); // expires after 1 second
+await keyv.set('foo', 'bar', Infinity); // does not expire
+await keyv.set('foo', 'bar', 0); // deletes 'foo'
+```
+
+Thus a calculated TTL such as `expiresAt - Date.now()` is safe. If the time is in the past, Keyv deletes the key. Keyv 6.0.0 to 6.2.0 kept the entry with no expiry when the TTL was zero or less.
+
+Returns a promise which resolves to `true`. It also resolves to `true` when Keyv deletes the key because the `ttl` is zero or less.
 
 ## .setMany(entries)
 
 Set multiple values using `KeyvEntry<Value>` objects (`{ key: string, value: Value, ttl?: number }`). The `Value` type is inferred from the entries provided.
+
+The `ttl` of each entry has the same meanings as the `ttl` of [`.set()`](#setkey-value-ttl). Keyv deletes the key of an entry that has a `ttl` of zero or less, and the result for that entry is `true`. If a key is in more than one entry, the last entry for that key decides the result.
 
 ## .get(key)
 
@@ -1056,7 +1082,7 @@ console.log(keyv.namespace); // undefined
 Type: `Number`<br />
 Default: `undefined`
 
-Default TTL. Can be overridden by specififying a TTL on `.set()`. If set to `undefined` it will never expire.
+Default TTL. Can be overridden by specififying a TTL on `.set()`. If set to `undefined` it will never expire. A value of zero or less becomes `undefined`.
 
 ```js
 const keyv = new Keyv({ ttl: 5000 });
