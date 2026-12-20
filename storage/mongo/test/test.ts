@@ -539,9 +539,17 @@ describe("iterator", () => {
 });
 
 describe("expired entry cleanup", () => {
-	// A read finds an expired document and then deletes it in a second request. A set from another
-	// client can update the same document between the two requests. The delete must keep that value.
-	test.each([
+	/** Drops the TTL index, so that only the adapter can delete an expired document. */
+	async function dropTtlIndex(client: any): Promise<void> {
+		const ttl = (await client.store.indexes()).find((index: any) => index.expireAfterSeconds === 0);
+		if (!ttl?.name) {
+			throw new Error("expected the expiresAt TTL index");
+		}
+
+		await client.store.dropIndex(ttl.name);
+	}
+
+	const expiredReads = [
 		{
 			name: "get",
 			deleteMethod: "deleteOne",
@@ -561,7 +569,11 @@ describe("expired entry cleanup", () => {
 				}
 			},
 		},
-	] as const)(
+	] as const;
+
+	// A read finds an expired document and then deletes it in a second request. A set from another
+	// client can update the same document between the two requests. The delete must keep that value.
+	test.each(expiredReads)(
 		"$name keeps a value that a set writes before the expired delete",
 		async ({ deleteMethod, read }) => {
 			const store = new KeyvMongo({
@@ -571,14 +583,9 @@ describe("expired entry cleanup", () => {
 			const client = (await store.connect) as any;
 			const writer = new KeyvMongo({ collection: store.collection, ...options });
 			try {
-				// Drop the TTL index so that the read, not the TTL monitor, finds the expired document.
-				const ttl = (await client.store.indexes()).find(
-					(index: any) => index.expireAfterSeconds === 0,
-				);
-				if (!ttl?.name) {
-					throw new Error("expected the expiresAt TTL index");
-				}
-				await client.store.dropIndex(ttl.name);
+				// A new connection creates the TTL index. Connect the writer before the drop.
+				await writer.connect;
+				await dropTtlIndex(client);
 				const key = faker.string.alphanumeric(10);
 				await store.set(key, "expired-value", Date.now() - 1000);
 
@@ -593,7 +600,33 @@ describe("expired entry cleanup", () => {
 				expect(await store.get(key)).toBe("fresh-value");
 			} finally {
 				await client.store.drop();
+				await store.disconnect();
 				await writer.disconnect();
+			}
+		},
+	);
+
+	// The expiresAt filter must not stop the delete of a document that is still expired. The
+	// iterator test in the "iterator" block proves this for iterator().
+	test.each(expiredReads.filter(({ name }) => name !== "iterator"))(
+		"$name deletes a document that is still expired",
+		async ({ read }) => {
+			const store = new KeyvMongo({
+				collection: `expired-delete-${faker.string.alphanumeric(8)}`,
+				...options,
+			});
+			const client = (await store.connect) as any;
+			try {
+				await dropTtlIndex(client);
+				const key = faker.string.alphanumeric(10);
+				await store.set(key, "expired-value", Date.now() - 1000);
+				expect(await client.store.countDocuments({ key })).toBe(1);
+
+				await read(store, key);
+
+				expect(await client.store.countDocuments({ key })).toBe(0);
+			} finally {
+				await client.store.drop();
 				await store.disconnect();
 			}
 		},
