@@ -307,6 +307,8 @@ const store = new KeyvObjectStorage({ provider: myProvider });
 
 The tests run against local emulators in Docker: [S3Mock](https://github.com/adobe/S3Mock) for S3 and R2, [Azurite](https://github.com/Azure/Azurite) for Azure Blob Storage, and [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) for Google Cloud Storage. Start them with `pnpm test:services:start` from the repository root, then run `pnpm test` in this package.
 
+The live tests use the real services. The `object-storage-live` workflow runs them by hand. See [test/live/README.md](test/live/README.md) for the setup.
+
 ## License
 
 [MIT © Jared Wray](LICENSE)
