@@ -95,6 +95,8 @@ const keyv = new Keyv({ store, namespace: 'app' });
 
 The IAM policy needs `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, and `s3:ListBucket` on the bucket. Without `s3:ListBucket`, S3 returns `403` for a missing key, and the adapter emits an `error` event instead of a miss.
 
+A HEAD request has no error body, so S3 cannot tell a missing bucket from a missing key. Thus `has()` and `delete()` give `false` for a bucket that does not exist. Other methods emit an `error` event. Google Cloud Storage has the same limit for each read.
+
 To set encryption or a storage class, use `putObjectInput`:
 
 ```js
@@ -216,7 +218,7 @@ There is no default namespace. `clear()` deletes all objects under `<keyPrefix><
 - When Keyv serialization is off, the adapter stores other values as JSON. The metadata `keyvkind` tells how to read them.
 - The content type is `text/plain; charset=utf-8`. Use the `contentType` option to change it.
 
-A key, with its prefix and namespace, can have a maximum of 1024 bytes on all four services.
+A key, with its prefix and namespace, can have a maximum of 1024 bytes on S3, R2, and Google Cloud Storage, and 1024 characters on Azure Blob Storage. The escape can make a key longer.
 
 ## Options
 
@@ -239,7 +241,7 @@ A key, with its prefix and namespace, can have a maximum of 1024 bytes on all fo
 | `client` | (necessary) | An `S3Client` |
 | `bucket` | (necessary) | The name of a bucket that exists |
 | `batchDelete` | `true` | Use `DeleteObjects` for `deleteMany` and `clear` |
-| `conditionalDelete` | `false` | Send `If-Match` when the adapter deletes an expired object. Thus a new value that a different client wrote stays |
+| `conditionalDelete` | `false` | Send `If-Match` when the adapter deletes an expired object. Thus a new value that a different client wrote stays. Without it, a read of an expired object can delete a value that a different client wrote at the same time. Set it to `true` for Amazon S3. Use it with a different service only if the service supports `If-Match` on `DeleteObject` |
 | `putObjectInput` | `{}` | More `PutObject` input, such as `ServerSideEncryption` or `StorageClass` |
 
 **`R2Provider`** (`@keyv/object-storage/r2`): the `S3Provider` options. Instead of `client`, you can give `accountId`, `credentials`, and an optional `jurisdiction`.
@@ -287,7 +289,7 @@ A key, with its prefix and namespace, can have a maximum of 1024 bytes on all fo
 | `formatKey(key)` | Gives the full object key for a key |
 | `disconnect()` | Does nothing. You own the client |
 
-A failed operation emits an `error` event and gives `undefined` or `false`. Keyv then resolves to its fallback value if you attach an `error` listener, and rejects if you do not.
+A failed operation emits an `error` event and gives `undefined` or `false`. Keyv then resolves to its fallback value if you attach an `error` listener, and rejects if you do not. `iterator()` is different: it throws the error, as the other Keyv adapters do.
 
 ## Write a Provider
 

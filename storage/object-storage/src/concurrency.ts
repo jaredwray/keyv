@@ -1,6 +1,7 @@
 /**
  * Calls a function for each item, with no more than `limit` calls at the same time. The results
- * have the same order as the items.
+ * have the same order as the items. When one call fails, the workers start no more calls, and the
+ * promise rejects with that error.
  * @param items - The items.
  * @param limit - The maximum number of calls at the same time.
  * @param fn - The function to call for each item.
@@ -13,10 +14,16 @@ export async function mapWithConcurrency<T, R>(
 ): Promise<R[]> {
 	const results = new Array<R>(items.length);
 	let next = 0;
+	let failed = false;
 	const worker = async () => {
-		while (next < items.length) {
+		while (!failed && next < items.length) {
 			const index = next++;
-			results[index] = await fn(items[index] as T, index);
+			try {
+				results[index] = await fn(items[index] as T, index);
+			} catch (error) {
+				failed = true;
+				throw error;
+			}
 		}
 	};
 

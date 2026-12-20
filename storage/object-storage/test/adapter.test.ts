@@ -360,6 +360,46 @@ describe("errors", () => {
 	});
 });
 
+describe("clear after a failed delete", () => {
+	it("starts no more deletes after one fails", async () => {
+		const inner = provider({ batchDelete: false });
+		const namespace = uniqueName("stop");
+		const setup = new KeyvObjectStorage({ provider: inner, namespace });
+		await setup.setMany(
+			Array.from({ length: 8 }, (_value, index) => ({ key: `k${index}`, value: "x" })),
+		);
+
+		let deletes = 0;
+		const adapter = new KeyvObjectStorage({
+			provider: {
+				name: inner.name,
+				get: (key) => inner.get(key),
+				head: (key) => inner.head(key),
+				put: (key, body, options) => inner.put(key, body, options),
+				list: (options) => inner.list(options),
+				delete: async (key, options) => {
+					deletes++;
+					if (deletes === 1) {
+						throw new Error("delete failed");
+					}
+
+					await delay(20);
+					return inner.delete(key, options);
+				},
+			},
+			namespace,
+			concurrency: 2,
+		});
+		const errors: Error[] = [];
+		adapter.on("error", (error) => errors.push(error));
+		await adapter.clear();
+		await delay(200);
+		expect(errors.map((error) => error.message)).toEqual(["delete failed"]);
+		// The second worker finishes its current delete and then stops.
+		expect(deletes).toBeLessThanOrEqual(2);
+	});
+});
+
 describe("createKeyv", () => {
 	it("creates a Keyv instance with a namespace", async () => {
 		const namespace = uniqueName("keyv");
