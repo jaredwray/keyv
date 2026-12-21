@@ -17,10 +17,10 @@ import {
 } from "../helpers.js";
 
 /**
- * The start of each object key that a live run writes. A unique prefix lets runs share a bucket,
+ * The start of each object key that an integration run writes. A unique prefix lets runs share a bucket,
  * and lets the run remove only its own objects.
  */
-export const runPrefix = `keyv-live/${process.env.GITHUB_RUN_ID ?? "local"}-${randomUUID().slice(0, 8)}/`;
+export const runPrefix = `keyv-integration/${process.env.GITHUB_RUN_ID ?? "local"}-${randomUUID().slice(0, 8)}/`;
 
 /** Keyv with serialization off. */
 class RawKeyv extends Keyv {
@@ -29,8 +29,8 @@ class RawKeyv extends Keyv {
 	}
 }
 
-/** Options for {@link liveTests}. */
-export type LiveTestOptions = {
+/** Options for {@link integrationTests}. */
+export type IntegrationTestOptions = {
 	/** Gives the provider for the adapter tests. */
 	provider: () => ObjectStorageProvider;
 	/** Gives the provider for the contract tests. The default is `provider`. */
@@ -45,7 +45,7 @@ export type LiveTestOptions = {
  * @param name - The name of the service in the test names.
  * @param options - The providers and what the service does differently.
  */
-export function liveTests(name: string, options: LiveTestOptions) {
+export function integrationTests(name: string, options: IntegrationTestOptions) {
 	const store = () =>
 		new KeyvObjectStorage({ provider: options.provider(), keyPrefix: `${runPrefix}suite/` });
 

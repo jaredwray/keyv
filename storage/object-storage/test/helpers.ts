@@ -104,7 +104,7 @@ export type ProviderContractOptions = {
 	deleteManyCount?: number;
 	/** Gives the provider with a client for a port where no service listens. */
 	unreachable?: () => ObjectStorageProvider;
-	/** The start of each object key that the tests write. A live run removes these objects after the tests. */
+	/** The start of each object key that the tests write. An integration run removes these objects after the tests. */
 	keyPrefix?: string;
 };
 

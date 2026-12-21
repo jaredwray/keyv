@@ -26,6 +26,54 @@ You can contribute changes to this repo by opening a pull request:
 
 If you need more information on the steps to create a pull request, you can find a detailed walkthrough in the [Github documentation](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/creating-a-pull-request-from-a-fork)
 
+# Integration Tests
+
+Integration tests use real hosted services, for example Amazon S3 or Azure Blob Storage. The usual tests use Docker or emulators. Integration tests find the differences between the real service and the emulator. The default test run and the pull request checks do not include them, because they need cloud accounts.
+
+The `integration-tests` workflow runs them. A maintainer starts it by hand from the Actions tab and selects one target or `all`. Each target is one adapter on one service, for example `object-storage-s3`.
+
+## Make the GitHub environment
+
+All targets use one GitHub environment, `integration-tests`. Make it one time:
+
+1. Go to **Settings > Environments** and click **New environment**.
+2. Set the name to `integration-tests`.
+3. Under **Deployment branches and tags**, select **Selected branches and tags** and add `main`. Do not skip this step.
+4. Optional: add **Required reviewers**. Then a person must approve each run.
+
+The cloud trust policies accept only tokens with the subject `repo:jaredwray/keyv:environment:integration-tests`, so a fork cannot get the credentials. The branch rule of step 3 stops a workflow on a different branch of this repository. Without the rule, a person who can push a branch can change the workflow and get the credentials and the secrets.
+
+Set each variable and secret in this environment, not in the repository. You can use the GitHub CLI:
+
+```bash
+gh variable set S3_BUCKET --env integration-tests --body "keyv-integration-test"
+```
+
+```bash
+gh secret set R2_SECRET_ACCESS_KEY --env integration-tests
+```
+
+The `test/integration/README.md` file of each package gives the setup of its services and the names of its variables and secrets.
+
+| Package | Targets | Setup |
+| --- | --- | --- |
+| `@keyv/object-storage` | `object-storage-s3`, `object-storage-r2`, `object-storage-azure`, `object-storage-gcs` | [storage/object-storage/test/integration/README.md](storage/object-storage/test/integration/README.md) |
+
+## Add integration tests to a package
+
+1. Put the tests in `test/integration/` of the package.
+2. Add `vitest.integration.config.ts`. Include only `test/integration/*.test.ts`, and do not set `retry`.
+3. Add the script `"test:integration": "vitest run --config vitest.integration.config.ts"`.
+4. Skip the tests when the variables of the service are not set. Then `pnpm test:integration` passes on a computer without cloud accounts.
+5. Write each object or key under a prefix that is unique for each run. Remove the data at the end of the run, and fail when the removal fails.
+6. Add a target to `.github/workflows/integration-tests.yaml`:
+   - Add it to the `target` options and to the `all` list.
+   - Add a test step with `if: matrix.target == '<target>'`.
+   - In the step, fail when a variable or a secret is empty. Then a job cannot pass without its tests.
+7. Use OIDC when the service supports it, so that the service needs no secret. Use a secret only when the service has no OIDC sign-in.
+8. Give the identity only the permissions that the tests need, on a bucket, table, or namespace only for these tests.
+9. Write the setup in `test/integration/README.md`, and add a row to the table above.
+
 # Updating Packages
 
 We use `pnpm outdated` to check for outdated dependencies across the monorepo. When updating packages, we follow a cautious approach to avoid potential issues with newly released versions.
