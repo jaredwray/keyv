@@ -66,6 +66,7 @@
     "lint:ci": "biome check --error-on-warnings",
     "test": "pnpm lint && vitest run --coverage",
     "test:ci": "pnpm lint:ci && vitest --run --sequence.setupFiles=list --coverage",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
     "clean": "rimraf ./node_modules ./coverage ./dist"
   },
   "repository": {
