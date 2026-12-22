@@ -257,9 +257,10 @@ export class KeyvMongo extends Hookified implements KeyvStorageAdapter {
 			return undefined;
 		}
 
-		// Delete expired entry
-		if (this.isDocumentExpired(document)) {
-			await client.store.deleteOne({ _id: document._id });
+		// Delete expired entry. The expiresAt filter keeps a value that a set wrote after the read.
+		const now = new Date();
+		if (this.isDocumentExpired(document, now)) {
+			await client.store.deleteOne({ _id: document._id, expiresAt: { $lte: now } });
 			return undefined;
 		}
 
@@ -312,7 +313,7 @@ export class KeyvMongo extends Hookified implements KeyvStorageAdapter {
 		}
 
 		if (expiredIds.length > 0) {
-			await connect.store.deleteMany({ _id: { $in: expiredIds } });
+			await connect.store.deleteMany({ _id: { $in: expiredIds }, expiresAt: { $lte: now } });
 		}
 
 		return keys.map((key) => validMap.get(key) as KeyvStorageGetResult<Value>);
@@ -599,7 +600,7 @@ export class KeyvMongo extends Hookified implements KeyvStorageAdapter {
 
 		for await (const doc of cursor) {
 			if (this.isDocumentExpired(doc, now)) {
-				await client.store.deleteOne({ _id: doc._id });
+				await client.store.deleteOne({ _id: doc._id, expiresAt: { $lte: now } });
 				continue;
 			}
 
@@ -781,10 +782,11 @@ export class KeyvMongo extends Hookified implements KeyvStorageAdapter {
 	}
 
 	/**
-	 * Determines whether a document's `expiresAt` has passed.
+	 * Determines whether a document's `expiresAt` has passed. Only a `Date` can expire, because
+	 * the delete filters and the TTL index match only a BSON date.
 	 */
 	private isDocumentExpired(document: Document, now: Date = new Date()): boolean {
-		return Boolean(document.expiresAt) && new Date(document.expiresAt as Date) <= now;
+		return document.expiresAt instanceof Date && document.expiresAt <= now;
 	}
 
 	/**
