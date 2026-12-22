@@ -103,9 +103,7 @@ export type ProviderContractOptions = {
 	/** The number of keys that makes `deleteMany` use more than one batch call. */
 	deleteManyCount?: number;
 	/** Gives the provider with a client for a port where no service listens. */
-	unreachable?: () => ObjectStorageProvider;
-	/** The start of each object key that the tests write. An integration run removes these objects after the tests. */
-	keyPrefix?: string;
+	unreachable: () => ObjectStorageProvider;
 };
 
 /**
@@ -118,17 +116,16 @@ export function providerContractTests(
 	options: ProviderContractOptions,
 ) {
 	const putOptions = { metadata: { keyvexpires: "123" }, contentType: "text/plain" };
-	const name = (prefix: string) => `${options.keyPrefix ?? ""}${uniqueName(prefix)}`;
 
 	it("get and head return undefined for a missing object", async () => {
 		const p = provider();
-		expect(await p.get(name("missing"))).toBeUndefined();
-		expect(await p.head(name("missing"))).toBeUndefined();
+		expect(await p.get(uniqueName("missing"))).toBeUndefined();
+		expect(await p.head(uniqueName("missing"))).toBeUndefined();
 	});
 
 	it("put then get and head return the body, the metadata, and a version", async () => {
 		const p = provider();
-		const key = name("object");
+		const key = uniqueName("object");
 		await p.put(key, "héllo 🙂", putOptions);
 		const object = await p.get(key);
 		expect(object?.body).toBe("héllo 🙂");
@@ -141,14 +138,14 @@ export function providerContractTests(
 
 	it("keeps a leading byte order mark in the body", async () => {
 		const p = provider();
-		const key = name("bom");
+		const key = uniqueName("bom");
 		await p.put(key, "\uFEFFvalue", putOptions);
 		expect((await p.get(key))?.body).toBe("\uFEFFvalue");
 	});
 
 	it("put replaces the body and the metadata", async () => {
 		const p = provider();
-		const key = name("object");
+		const key = uniqueName("object");
 		await p.put(key, "first", putOptions);
 		await p.put(key, "second", { metadata: {}, contentType: "text/plain" });
 		const object = await p.get(key);
@@ -158,7 +155,7 @@ export function providerContractTests(
 
 	it("delete removes an object and gives the documented result for a missing one", async () => {
 		const p = provider();
-		const key = name("object");
+		const key = uniqueName("object");
 		await p.put(key, "value", putOptions);
 		expect(await p.delete(key)).not.toBe(false);
 		expect(await p.head(key)).toBeUndefined();
@@ -168,7 +165,7 @@ export function providerContractTests(
 	if (options.conditionalDelete) {
 		it("delete with an old version keeps a newer object", async () => {
 			const p = provider();
-			const key = name("object");
+			const key = uniqueName("object");
 			await p.put(key, "old", putOptions);
 			const old = await p.head(key);
 			await p.put(key, "new", putOptions);
@@ -183,10 +180,10 @@ export function providerContractTests(
 
 	it("list returns pages under a prefix until no cursor is left", async () => {
 		const p = provider();
-		const prefix = `${name("list")}/`;
+		const prefix = `${uniqueName("list")}/`;
 		const keys = ["a", "b", "c", "d", "e"].map((name) => `${prefix}${name}`);
 		await Promise.all(keys.map((key) => p.put(key, key, putOptions)));
-		await p.put(name("other"), "x", putOptions);
+		await p.put(`${uniqueName("other")}`, "x", putOptions);
 
 		const listed: string[] = [];
 		let cursor: string | undefined;
@@ -203,28 +200,24 @@ export function providerContractTests(
 		expect(pages).toBeGreaterThanOrEqual(3);
 	});
 
-	const unreachable = options.unreachable;
-	it.skipIf(!unreachable)(
-		"throws the error of an unreachable service instead of a miss",
-		async () => {
-			const p = (unreachable as () => ObjectStorageProvider)();
-			const putOptions = { metadata: {}, contentType: "text/plain" };
-			await expect(p.get("key")).rejects.toThrow();
-			await expect(p.head("key")).rejects.toThrow();
-			await expect(p.put("key", "value", putOptions)).rejects.toThrow();
-			await expect(p.delete("key")).rejects.toThrow();
-			await expect(p.list({ prefix: "" })).rejects.toThrow();
-			if (p.deleteMany) {
-				await expect(p.deleteMany(["key"])).rejects.toThrow();
-			}
-		},
-	);
+	it("throws the error of an unreachable service instead of a miss", async () => {
+		const p = options.unreachable();
+		const putOptions = { metadata: {}, contentType: "text/plain" };
+		await expect(p.get("key")).rejects.toThrow();
+		await expect(p.head("key")).rejects.toThrow();
+		await expect(p.put("key", "value", putOptions)).rejects.toThrow();
+		await expect(p.delete("key")).rejects.toThrow();
+		await expect(p.list({ prefix: "" })).rejects.toThrow();
+		if (p.deleteMany) {
+			await expect(p.deleteMany(["key"])).rejects.toThrow();
+		}
+	});
 
 	if (options.deleteManyCount !== undefined) {
 		const count = options.deleteManyCount;
 		it(`deleteMany deletes ${count} objects in more than one batch and ignores missing keys`, async () => {
 			const p = provider();
-			const prefix = `${name("many")}/`;
+			const prefix = `${uniqueName("many")}/`;
 			const keys = Array.from({ length: count }, (_value, index) => `${prefix}${index}`);
 			for (let index = 0; index < keys.length; index += 50) {
 				await Promise.all(keys.slice(index, index + 50).map((key) => p.put(key, "x", putOptions)));
