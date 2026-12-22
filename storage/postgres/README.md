@@ -1119,7 +1119,7 @@ Make the pools small enough to stay below that limit:
 
 - `max` sets the size of the `pg.Pool` of one store. The `pg` default is 10.
 - The number of connections can increase to (application instances) × (stores in each instance) × `max`. On Cloud Run, the number of application instances can increase to the `--max-instances` value of the service.
-- The concurrency of a Cloud Run instance (default 80) does not add connections. It sets how many requests share the pool of one instance. If `max` is smaller than the concurrency, requests wait for a free connection. Keyv statements are short, so a small `max` such as 5 is usually sufficient.
+- The [concurrency](https://cloud.google.com/run/docs/about-concurrency) of a Cloud Run instance does not add connections. The Google Cloud console uses a default of 80. The Google Cloud CLI and Terraform use 80 times the vCPU count of a new service. Concurrency sets how many requests share the pool of one instance. If `max` is smaller than the concurrency, requests wait for a free connection. Keyv statements are short, so a small `max` such as 5 is usually sufficient.
 - With the built-in Cloud SQL connection of Cloud Run, each Cloud Run instance can open no more than 100 connections to the database.
 - Keep some connections free for other clients, migrations, and administration.
 
