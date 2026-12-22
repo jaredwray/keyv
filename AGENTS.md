@@ -72,7 +72,8 @@ Individual package tests:
 2. All other packages can be built in parallel
 
 ### Testing Requirements
-- Docker is required for integration tests with databases/services
+- Docker is required for the tests with databases/services
+- Integration tests use real hosted services (for example Amazon S3) instead of Docker or an emulator. They are in `test/integration/` of a package and run with `pnpm test:integration`. The manual `integration-tests` workflow runs them in the `integration-tests` GitHub environment. To add them to a package, follow "Add integration tests to a package" in `CONTRIBUTING.md`
 - Enable "host networking" in Docker settings for the Redis and Valkey cluster tests
 - `@keyv/valkey-glide` uses its own standalone Valkey instance on port 6371 so other packages cannot clear its test data
 - Packages run their tests in parallel, so they must not share a cluster: `@keyv/redis` flushes its cluster (ports 7001-7003) before each test, `@keyv/valkey` uses its own (7101-7103), and `@keyv/valkey-glide` uses ports 7201-7203. Give a new adapter that needs a cluster its own as well
