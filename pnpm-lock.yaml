@@ -794,6 +794,9 @@ importers:
       '@types/better-sqlite3':
         specifier: ^9.6.0
         version: 9.6.0
+      esbuild:
+        specifier: ^0.28.0
+        version: 0.28.0
       tinybench:
         specifier: ^6.2.2
         version: 6.2.2

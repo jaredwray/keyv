@@ -18,8 +18,11 @@ async function loadDriver(name: SqliteDriverName): Promise<SqliteDriver> {
 		/* v8 ignore next 5 -- @preserve: bun:sqlite only available in Bun runtime */
 		case "bun:sqlite": {
 			// Probe that the built-in module exists before returning the driver
-			// @ts-expect-error
-			await import("bun:sqlite");
+			// esbuild fails the build on this import unless it has a `.catch()` handler
+			// @ts-expect-error: bun:sqlite types may not be available
+			await import("bun:sqlite").catch((error: unknown) => {
+				throw error;
+			});
 			const { bunSqliteDriver } = await import("./bun-sqlite-driver.js");
 			return bunSqliteDriver;
 		}

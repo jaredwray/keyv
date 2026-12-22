@@ -6,8 +6,11 @@ import type { SqliteDriver, SqliteDriverConnectOptions } from "./types.js";
 
 async function createBunSqliteConnection(options: SqliteDriverConnectOptions): Promise<Db> {
 	// Dynamic import — only available in Bun runtime
+	// esbuild fails the build on this import unless it has a `.catch()` handler
 	// @ts-expect-error: bun:sqlite types may not be available
-	const { Database } = (await import("bun:sqlite")) as KeyvAny;
+	const { Database } = (await import("bun:sqlite").catch((error: unknown) => {
+		throw error;
+	})) as KeyvAny;
 	const db = new Database(options.filename);
 
 	if (options.busyTimeout) {
