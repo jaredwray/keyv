@@ -943,7 +943,7 @@ Make the pools small enough to stay below that limit:
 
 - `connectionLimit` sets the size of the `mysql2` pool of one store. The `mysql2` default is 10.
 - The number of connections can increase to (application instances) × (stores in each instance) × `connectionLimit`. On Cloud Run, the number of application instances can increase to the `--max-instances` value of the service.
-- The concurrency of a Cloud Run instance (default 80) does not add connections. It sets how many requests share the pool of one instance. If `connectionLimit` is smaller than the concurrency, requests wait for a free connection. Keyv statements are short, so a small `connectionLimit` such as 5 is usually sufficient.
+- The [concurrency](https://cloud.google.com/run/docs/about-concurrency) of a Cloud Run instance does not add connections. The Google Cloud console uses a default of 80. The Google Cloud CLI and Terraform use 80 times the vCPU count of a new service. Concurrency sets how many requests share the pool of one instance. If `connectionLimit` is smaller than the concurrency, requests wait for a free connection. Keyv statements are short, so a small `connectionLimit` such as 5 is usually sufficient.
 - With the built-in Cloud SQL connection of Cloud Run, each Cloud Run instance can open no more than 100 connections to the database. This limit does not apply to the Connector, an Auth Proxy sidecar, or a direct connection.
 - `mysql2` closes idle connections after `idleTimeout` (default 60 seconds) only when `maxIdle` is less than `connectionLimit`. Set a lower `maxIdle` to close idle connections after a burst.
 - Keep some connections free for other clients, migrations, and administration.
