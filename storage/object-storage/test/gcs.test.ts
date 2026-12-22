@@ -1,3 +1,4 @@
+import type { Server } from "node:http";
 import type { Bucket } from "@google-cloud/storage";
 import {
 	keyvApiTests,
@@ -7,7 +8,7 @@ import {
 	storageTestSuite,
 } from "@keyv/test-suite";
 import Keyv, { type KeyvOptions } from "keyv";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { GcsProvider } from "../src/gcs.js";
 import KeyvObjectStorage from "../src/index.js";
 import {
@@ -15,6 +16,7 @@ import {
 	createGcsBucket,
 	createGcsStorage,
 	providerContractTests,
+	startGcsPreconditionServer,
 	uniqueName,
 	unreachableEndpoint,
 } from "./helpers.js";
@@ -62,11 +64,23 @@ function replaceBeforeDownload(write: () => Promise<void>, times: number): Bucke
 }
 
 describe("GcsProvider contract", () => {
-	// fake-gcs-server ignores `ifGenerationMatch` on DELETE, so the emulator cannot prove the
-	// conditional delete. Cloud Storage honors it.
-	providerContractTests(provider, {
+	let server: Server;
+	let conditionalBucket: Bucket;
+
+	beforeAll(async () => {
+		const started = await startGcsPreconditionServer();
+		server = started.server;
+		conditionalBucket = createGcsStorage(started.endpoint).bucket(bucket.name);
+	});
+
+	afterAll(() => {
+		server.closeAllConnections();
+		server.close();
+	});
+
+	providerContractTests(() => new GcsProvider({ bucket: conditionalBucket }), {
 		missingDeleteResult: false,
-		conditionalDelete: false,
+		conditionalDelete: true,
 		unreachable: () =>
 			new GcsProvider({ bucket: createGcsStorage(unreachableEndpoint).bucket("unreachable") }),
 	});

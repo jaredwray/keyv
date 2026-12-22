@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { createServer, request, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { CreateBucketCommand, S3Client } from "@aws-sdk/client-s3";
 import { BlobServiceClient, type ContainerClient } from "@azure/storage-blob";
 import { type Bucket, Storage } from "@google-cloud/storage";
@@ -69,6 +71,40 @@ export function createGcsStorage(apiEndpoint = gcsEndpoint): Storage {
 export async function createGcsBucket(storage = createGcsStorage()): Promise<Bucket> {
 	const [bucket] = await storage.createBucket(uniqueName("keyv-gcs"));
 	return bucket;
+}
+
+/**
+ * Starts a local server that sends each request to the GCS emulator. The emulator ignores
+ * `ifGenerationMatch` on DELETE. This server applies that condition as Cloud Storage does: it gives
+ * 412 and keeps the object when the generation is different.
+ */
+export async function startGcsPreconditionServer(): Promise<{ server: Server; endpoint: string }> {
+	const server = createServer(async (incoming, response) => {
+		const url = new URL(incoming.url as string, gcsEndpoint);
+		const expected = url.searchParams.get("ifGenerationMatch");
+		if (incoming.method === "DELETE" && expected !== null) {
+			const current = await fetch(`${gcsEndpoint}${url.pathname}`);
+			const { generation } = (await current.json()) as { generation?: string };
+			if (current.ok && generation !== expected) {
+				response.writeHead(412, { "content-type": "application/json" });
+				response.end(JSON.stringify({ error: { code: 412, message: "conditionNotMet" } }));
+				return;
+			}
+		}
+
+		const headers = { ...incoming.headers, host: url.host };
+		const outgoing = request(url, { method: incoming.method, headers }, (result) => {
+			response.writeHead(result.statusCode as number, result.headers);
+			result.pipe(response);
+		});
+		outgoing.on("error", (error) => response.destroy(error));
+		incoming.pipe(outgoing);
+	});
+	await new Promise<void>((resolve) => {
+		server.listen(0, "127.0.0.1", resolve);
+	});
+	const { port } = server.address() as AddressInfo;
+	return { server, endpoint: `http://127.0.0.1:${port}` };
 }
 
 /** Keys that object storage services reject or change when the adapter does not escape them. */
