@@ -782,10 +782,11 @@ export class KeyvMongo extends Hookified implements KeyvStorageAdapter {
 	}
 
 	/**
-	 * Determines whether a document's `expiresAt` has passed.
+	 * Determines whether a document's `expiresAt` has passed. Only a `Date` can expire, because
+	 * the delete filters and the TTL index match only a BSON date.
 	 */
 	private isDocumentExpired(document: Document, now: Date = new Date()): boolean {
-		return Boolean(document.expiresAt) && new Date(document.expiresAt as Date) <= now;
+		return document.expiresAt instanceof Date && document.expiresAt <= now;
 	}
 
 	/**
