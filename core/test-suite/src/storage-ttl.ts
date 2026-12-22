@@ -2,9 +2,6 @@ import { faker } from "@faker-js/faker";
 import { delay } from "./helper.js";
 import type { StorageFn, StorageTestOptions, TestFunction } from "./types.js";
 
-/** The test context that a {@link TestFunction} gives to each test. */
-type TestContext = Parameters<Parameters<TestFunction>[1]>[0];
-
 /**
  * Registers expiry tests directly on the storage adapter: set with an absolute
  * `expires`, has and delete after expiry, and, unless `options.batch` is `false`,
@@ -37,33 +34,21 @@ const storageTtlTests = (test: TestFunction, store: StorageFn, options?: Storage
 		return s;
 	};
 
-	// A slow write or read can end after the deadline, and the entry can then be gone. Check the
-	// value only when the read ended before the deadline, so that a slow run does not fail.
-	const expectBeforeDeadline = async (
-		t: TestContext,
-		s: ReturnType<StorageFn>,
-		key: string,
-		expected: unknown,
-		expires: number,
-	): Promise<void> => {
-		const value = await s.get(key);
-		/* v8 ignore next 3 -- @preserve only a slow run ends the read after the deadline */
-		if (Date.now() >= expires) {
-			return;
-		}
-
-		t.expect(value).toBe(expected);
-	};
+	// A slow write or read can end after the short deadline. The tests read a live value from a
+	// key with this long deadline, so that a slow run does not fail.
+	const liveTtl = 60_000;
 
 	test("set(key, value, expires) expires after the deadline", async (t) => {
 		const s = await warmStore();
 		const key = faker.string.alphanumeric(10);
+		const liveKey = faker.string.alphanumeric(10);
 		const value = faker.lorem.word();
-		const expires = expiresIn(ttl);
-		await s.set(key, value, expires);
-		await expectBeforeDeadline(t, s, key, value, expires);
+		await s.set(key, faker.lorem.word(), expiresIn(ttl));
+		await s.set(liveKey, value, expiresIn(liveTtl));
+		t.expect(await s.get(liveKey)).toBe(value);
 		await delay(expiryDelay);
 		t.expect(await s.get(key)).toBe(missingValue);
+		t.expect(await s.get(liveKey)).toBe(value);
 	});
 
 	test("set(key, value, expires) with an already-elapsed deadline does not persist", async (t) => {
@@ -124,17 +109,20 @@ const storageTtlTests = (test: TestFunction, store: StorageFn, options?: Storage
 		const key1 = faker.string.alphanumeric(10);
 		const key2 = faker.string.alphanumeric(10);
 		const val1 = faker.lorem.word();
+		const key3 = faker.string.alphanumeric(10);
 		const val2 = faker.lorem.word();
-		const expires = expiresIn(ttl);
+		const val3 = faker.lorem.word();
 		await s.setMany([
-			{ key: key1, value: val1, expires },
+			{ key: key1, value: val1, expires: expiresIn(ttl) },
 			{ key: key2, value: val2 },
+			{ key: key3, value: val3, expires: expiresIn(liveTtl) },
 		]);
-		await expectBeforeDeadline(t, s, key1, val1, expires);
 		t.expect(await s.get(key2)).toBe(val2);
+		t.expect(await s.get(key3)).toBe(val3);
 		await delay(expiryDelay);
 		t.expect(await s.get(key1)).toBe(missingValue);
 		t.expect(await s.get(key2)).toBe(val2);
+		t.expect(await s.get(key3)).toBe(val3);
 	});
 };
 
