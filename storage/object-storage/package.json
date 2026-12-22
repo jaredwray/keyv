@@ -1,0 +1,134 @@
+{
+  "name": "@keyv/object-storage",
+  "version": "6.2.0",
+  "description": "Object storage adapter for Keyv: Amazon S3, Azure Blob Storage, Google Cloud Storage, and Cloudflare R2",
+  "type": "module",
+  "private": true,
+  "main": "./dist/index.mjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
+  "exports": {
+    ".": {
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      },
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      }
+    },
+    "./s3": {
+      "require": {
+        "types": "./dist/s3.d.cts",
+        "default": "./dist/s3.cjs"
+      },
+      "import": {
+        "types": "./dist/s3.d.mts",
+        "default": "./dist/s3.mjs"
+      }
+    },
+    "./r2": {
+      "require": {
+        "types": "./dist/r2.d.cts",
+        "default": "./dist/r2.cjs"
+      },
+      "import": {
+        "types": "./dist/r2.d.mts",
+        "default": "./dist/r2.mjs"
+      }
+    },
+    "./azure": {
+      "require": {
+        "types": "./dist/azure.d.cts",
+        "default": "./dist/azure.cjs"
+      },
+      "import": {
+        "types": "./dist/azure.d.mts",
+        "default": "./dist/azure.mjs"
+      }
+    },
+    "./gcs": {
+      "require": {
+        "types": "./dist/gcs.d.cts",
+        "default": "./dist/gcs.cjs"
+      },
+      "import": {
+        "types": "./dist/gcs.d.mts",
+        "default": "./dist/gcs.mjs"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "prepublishOnly": "pnpm build",
+    "lint": "biome check --write --error-on-warnings",
+    "lint:ci": "biome check --error-on-warnings",
+    "test": "pnpm lint && vitest run --coverage",
+    "test:ci": "pnpm lint:ci && vitest --run --sequence.setupFiles=list --coverage",
+    "clean": "rimraf ./node_modules ./coverage ./dist"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jaredwray/keyv.git"
+  },
+  "keywords": [
+    "object-storage",
+    "s3",
+    "aws",
+    "azure",
+    "blob",
+    "gcs",
+    "google-cloud-storage",
+    "r2",
+    "cloudflare",
+    "keyv",
+    "storage",
+    "adapter",
+    "key",
+    "value",
+    "store",
+    "cache",
+    "ttl"
+  ],
+  "author": "Jared Wray <me@jaredwray.com> (https://jaredwray.com)",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/jaredwray/keyv/issues"
+  },
+  "homepage": "https://github.com/jaredwray/keyv",
+  "dependencies": {
+    "hookified": "^3.2.0"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-s3": "^3.1189.0",
+    "@azure/storage-blob": "^12.34.0",
+    "@google-cloud/storage": "^9.0.0",
+    "@keyv/test-suite": "workspace:^",
+    "google-auth-library": "^11.4.0"
+  },
+  "peerDependencies": {
+    "@aws-sdk/client-s3": "^3.729.0",
+    "@azure/storage-blob": "^12.0.0",
+    "@google-cloud/storage": ">=7.0.0 <10",
+    "keyv": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@aws-sdk/client-s3": {
+      "optional": true
+    },
+    "@azure/storage-blob": {
+      "optional": true
+    },
+    "@google-cloud/storage": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">= 22.19.0"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ]
+}

@@ -69,6 +69,77 @@ describe("hooks", () => {
 		expect(values[1]).toBe("fake");
 	});
 
+	test("set with a ttl of zero fires the delete hooks between the set hooks", async () => {
+		const keyv = new Keyv();
+		await keyv.set("foo", "old");
+		const fired: string[] = [];
+		let afterSet: unknown;
+		keyv.addHook(KeyvHooks.BEFORE_SET, () => {
+			fired.push("BEFORE_SET");
+		});
+		keyv.addHook(KeyvHooks.BEFORE_DELETE, () => {
+			fired.push("BEFORE_DELETE");
+		});
+		keyv.addHook(KeyvHooks.AFTER_DELETE, () => {
+			fired.push("AFTER_DELETE");
+		});
+		keyv.addHook(KeyvHooks.AFTER_SET, (data) => {
+			fired.push("AFTER_SET");
+			afterSet = data;
+		});
+
+		await keyv.set("foo", "bar", 0);
+
+		expect(fired).toEqual(["BEFORE_SET", "BEFORE_DELETE", "AFTER_DELETE", "AFTER_SET"]);
+		expect(afterSet).toEqual({ key: "foo", value: undefined, ttl: 0 });
+	});
+
+	test("BEFORE_SET hook that changes the key and sets the ttl to zero deletes the new key", async () => {
+		const keyv = new Keyv();
+		await keyv.set("foo", "old");
+		await keyv.set("renamed", "old");
+		keyv.addHook(KeyvHooks.BEFORE_SET, (data) => {
+			data.key = "renamed";
+			data.ttl = 0;
+		});
+
+		await keyv.set("foo", "bar", 1000);
+
+		expect(await keyv.has(["foo", "renamed"])).toEqual([true, false]);
+	});
+
+	test("setMany with a ttl of zero fires the delete hooks before AFTER_SET_MANY", async () => {
+		const keyv = new Keyv();
+		const fired: string[] = [];
+		let deleted: unknown;
+		keyv.addHook(KeyvHooks.BEFORE_SET_MANY, () => {
+			fired.push("BEFORE_SET_MANY");
+		});
+		keyv.addHook(KeyvHooks.BEFORE_DELETE_MANY, (data) => {
+			fired.push("BEFORE_DELETE_MANY");
+			deleted = data.keys;
+		});
+		keyv.addHook(KeyvHooks.AFTER_DELETE_MANY, () => {
+			fired.push("AFTER_DELETE_MANY");
+		});
+		keyv.addHook(KeyvHooks.AFTER_SET_MANY, () => {
+			fired.push("AFTER_SET_MANY");
+		});
+
+		await keyv.setMany([
+			{ key: "a", value: "1" },
+			{ key: "b", value: "2", ttl: 0 },
+		]);
+
+		expect(fired).toEqual([
+			"BEFORE_SET_MANY",
+			"BEFORE_DELETE_MANY",
+			"AFTER_DELETE_MANY",
+			"AFTER_SET_MANY",
+		]);
+		expect(deleted).toEqual(["b"]);
+	});
+
 	test("BEFORE_DELETE and AFTER_DELETE hooks", async () => {
 		const keyv = new Keyv();
 		keyv.addHook(KeyvHooks.BEFORE_DELETE, (data) => {

@@ -1,4 +1,4 @@
-import { Hookified } from "hookified";
+import { type EventListener, Hookified, type IEventEmitter } from "hookified";
 import {
 	detectKeyvStorage,
 	hasKeyvStorageMethods,
@@ -65,6 +65,11 @@ export type KeyvBridgeStore = {
 	on?(event: string, listener: (...args: KeyvAnyArray) => void): KeyvAny;
 };
 
+type DetachableErrorSource = {
+	off?: (event: string, listener: (...args: KeyvAnyArray) => void) => KeyvAny;
+	removeListener?: (event: string, listener: (...args: KeyvAnyArray) => void) => KeyvAny;
+};
+
 /**
  * Data structure returned when parsing a prefixed key.
  */
@@ -104,6 +109,10 @@ export class KeyvBridgeAdapter extends Hookified implements KeyvStorageAdapter {
 	 */
 	private readonly _storeHandlesNamespace: boolean;
 
+	private _errorSource?: KeyvBridgeStore;
+
+	private _errorListener?: (error: KeyvAny) => void;
+
 	/**
 	 * Creates a new KeyvBridgeAdapter instance.
 	 * @param store - The underlying promise-based store to bridge
@@ -138,11 +147,153 @@ export class KeyvBridgeAdapter extends Hookified implements KeyvStorageAdapter {
 				this._store.namespace = this._namespace;
 			}
 		}
+	}
 
-		// Forward error events from the underlying store
-		if (typeof store.on === "function") {
-			store.on(KeyvEvents.ERROR, (error: KeyvAny) => this.emit(KeyvEvents.ERROR, error));
+	private detachSource(
+		source: KeyvBridgeStore | undefined,
+		handler: ((error: KeyvAny) => void) | undefined,
+	): void {
+		if (!source || !handler) {
+			return;
 		}
+
+		const detachable = source as DetachableErrorSource;
+		const detach = detachable.off ?? detachable.removeListener;
+		if (typeof detach === "function") {
+			detach.call(source, KeyvEvents.ERROR, handler);
+		}
+	}
+
+	private attachStoreErrorListener(target: KeyvBridgeStore = this._store): void {
+		if (this._errorSource === target) {
+			this._store = target;
+			return;
+		}
+
+		const oldStore = this._store;
+		const oldSource = this._errorSource;
+		const oldHandler = this._errorListener;
+
+		if (typeof target.on !== "function") {
+			this._store = target;
+			this._errorSource = undefined;
+			this._errorListener = undefined;
+			this.detachSource(oldSource, oldHandler);
+			return;
+		}
+
+		const handler = (error: KeyvAny): void => {
+			if (
+				this._store === target &&
+				this._errorListener === handler &&
+				this.listenerCount(KeyvEvents.ERROR) > 0
+			) {
+				this.emit(KeyvEvents.ERROR, error);
+			}
+		};
+
+		this._store = target;
+		this._errorSource = target;
+		this._errorListener = handler;
+
+		try {
+			target.on(KeyvEvents.ERROR, handler);
+		} catch (error) {
+			const stillCurrent = this._errorListener === handler;
+			if (stillCurrent) {
+				this._store = oldStore;
+				this._errorSource = oldSource;
+				this._errorListener = oldHandler;
+			}
+
+			const detachable = target as DetachableErrorSource;
+			const rollback = detachable.off ?? detachable.removeListener;
+			if (typeof rollback === "function") {
+				try {
+					rollback.call(target, KeyvEvents.ERROR, handler);
+				} catch {
+					// Preserve the original registration error.
+				}
+			}
+
+			if (!stillCurrent) {
+				try {
+					this.detachSource(oldSource, oldHandler);
+				} catch {
+					// Preserve the original registration error.
+				}
+			}
+
+			throw error;
+		}
+
+		if (this._errorListener !== handler) {
+			this.detachSource(target, handler);
+			this.detachSource(oldSource, oldHandler);
+			return;
+		}
+
+		this.detachSource(oldSource, oldHandler);
+	}
+
+	private detachStoreErrorListener(): void {
+		const oldSource = this._errorSource;
+		const oldHandler = this._errorListener;
+		this._errorSource = undefined;
+		this._errorListener = undefined;
+		this.detachSource(oldSource, oldHandler);
+	}
+
+	public override on(event: string | symbol, listener: EventListener): IEventEmitter {
+		super.on(event, listener);
+		if (event === KeyvEvents.ERROR) {
+			try {
+				this.attachStoreErrorListener();
+			} catch (error) {
+				super.off(event, listener);
+				throw error;
+			}
+		}
+
+		return this;
+	}
+
+	public override prependListener(
+		eventName: string | symbol,
+		listener: EventListener,
+	): IEventEmitter {
+		super.prependListener(eventName, listener);
+		if (eventName === KeyvEvents.ERROR) {
+			try {
+				this.attachStoreErrorListener();
+			} catch (error) {
+				super.off(eventName, listener);
+				throw error;
+			}
+		}
+
+		return this;
+	}
+
+	public override off(event: string | symbol, listener: EventListener): IEventEmitter {
+		super.off(event, listener);
+		if (event === KeyvEvents.ERROR && this.listenerCount(KeyvEvents.ERROR) === 0) {
+			this.detachStoreErrorListener();
+		}
+
+		return this;
+	}
+
+	public override removeAllListeners(event?: string | symbol): IEventEmitter {
+		super.removeAllListeners(event);
+		if (
+			(event === undefined || event === KeyvEvents.ERROR) &&
+			this.listenerCount(KeyvEvents.ERROR) === 0
+		) {
+			this.detachStoreErrorListener();
+		}
+
+		return this;
 	}
 
 	/**
@@ -156,7 +307,12 @@ export class KeyvBridgeAdapter extends Hookified implements KeyvStorageAdapter {
 	 * Sets the underlying store instance.
 	 */
 	public set store(store: KeyvBridgeStore) {
-		this._store = store;
+		if (this.listenerCount(KeyvEvents.ERROR) === 0) {
+			this._store = store;
+			return;
+		}
+
+		this.attachStoreErrorListener(store);
 	}
 
 	/**
@@ -194,10 +350,11 @@ export class KeyvBridgeAdapter extends Hookified implements KeyvStorageAdapter {
 	 * propagated to it so its native scoped operations stay in sync.
 	 */
 	public set namespace(namespace: string | undefined) {
-		this._namespace = namespace;
 		if (this._storeHandlesNamespace) {
 			this._store.namespace = namespace;
 		}
+
+		this._namespace = namespace;
 	}
 
 	/**

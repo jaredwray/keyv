@@ -107,7 +107,7 @@ On the directory store, a completed `clear()` also removes expiry files in `tmp/
 
 - Serializers: `@keyv/serialize-superjson` (`superJsonSerializer`) and `@keyv/serialize-msgpackr` (`msgpackrSerializer`). Pass one as `serialization`.
 - Encryption: `@keyv/encrypt-node` (`KeyvEncryptNode`) and `@keyv/encrypt-web` (`KeyvEncryptWeb`). Pass one as `encryption`.
-- Storage: `@keyv/cloudflare-kv` (`KeyvCloudflareKV`).
+- Storage: `@keyv/cloudflare-kv` (`KeyvCloudflareKV`) and `@keyv/object-storage` (`KeyvObjectStorage`).
 
 ## Calling an adapter directly
 

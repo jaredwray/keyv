@@ -113,6 +113,7 @@ With no namespace, some adapters' `clear()` removes much more than Keyv's entrie
 | Etcd | Deletes only the entries v6 wrote with no namespace, and leaves v5's entries. With `noNamespaceAffectsAll: true`, deletes every key |
 | DynamoDB | Deletes every item in the table |
 | Cloudflare KV | Deletes every key in the KV namespace |
+| Object storage | Deletes every object under `keyPrefix`. With no `keyPrefix`, deletes every object in the bucket |
 | Memcache | Removes only the entries v6 wrote with no namespace. With `noNamespaceAffectsAll: true`, flushes the whole server, as v5 did with or without a namespace |
 | SQLite, PostgreSQL, MySQL, MongoDB | Deletes only the rows or documents with no namespace |
 

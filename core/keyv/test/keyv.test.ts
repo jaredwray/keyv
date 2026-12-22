@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { faker } from "@faker-js/faker";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import Keyv, {
@@ -6,6 +7,7 @@ import Keyv, {
 	KeyvHooks,
 	KeyvMemoryAdapter,
 	KeyvSanitize,
+	type KeyvStorageAdapter,
 	type KeyvTelemetryEvent,
 	keyvStorageCapability,
 } from "../src/index.js";
@@ -172,6 +174,674 @@ describe("store", () => {
 
 		keyv.setStore(new KeyvMemoryAdapter(new Map()));
 		expect(listeners.size).toBe(0);
+	});
+
+	test("detaches internally bridged legacy store error listeners on replacement and reassignment", () => {
+		class LegacyStore extends EventEmitter {
+			async get() {
+				return undefined;
+			}
+
+			async set() {
+				return true;
+			}
+
+			async delete() {
+				return false;
+			}
+
+			async clear() {}
+		}
+
+		const legacyStore = new LegacyStore();
+		const keyv = new Keyv({ store: legacyStore });
+		const otherKeyv = new Keyv({ store: legacyStore });
+		const onKeyvError = vi.fn();
+		const onOtherKeyvError = vi.fn();
+		keyv.on(KeyvEvents.ERROR, onKeyvError);
+		otherKeyv.on(KeyvEvents.ERROR, onOtherKeyvError);
+
+		// Reassigning the same legacy store detaches the old bridge and keeps one forwarding path.
+		keyv.setStore(legacyStore);
+		expect(legacyStore.listenerCount(KeyvEvents.ERROR)).toBe(2);
+		const firstError = new Error("reassigned legacy failure");
+		legacyStore.emit(KeyvEvents.ERROR, firstError);
+		expect(onKeyvError).toHaveBeenCalledExactlyOnceWith(firstError);
+		expect(onOtherKeyvError).toHaveBeenCalledExactlyOnceWith(firstError);
+
+		// Replacing the legacy store detaches only this Keyv instance's bridge listener.
+		keyv.setStore(new Map());
+		expect(legacyStore.listenerCount(KeyvEvents.ERROR)).toBe(1);
+		const secondError = new Error("after replacement failure");
+		legacyStore.emit(KeyvEvents.ERROR, secondError);
+		expect(onKeyvError).toHaveBeenCalledTimes(1);
+		expect(onOtherKeyvError).toHaveBeenCalledTimes(2);
+		expect(onOtherKeyvError).toHaveBeenLastCalledWith(secondError);
+	});
+
+	test("keeps an explicit KeyvBridgeAdapter listening on its wrapped store when replaced", () => {
+		class LegacyStore extends EventEmitter {
+			async get() {
+				return undefined;
+			}
+
+			async set() {
+				return true;
+			}
+
+			async delete() {
+				return false;
+			}
+
+			async clear() {}
+		}
+
+		const legacyStore = new LegacyStore();
+		const bridge = new KeyvBridgeAdapter(legacyStore);
+		const keyv = new Keyv({ store: bridge });
+		const onKeyvError = vi.fn();
+		const onBridgeError = vi.fn();
+		keyv.on(KeyvEvents.ERROR, onKeyvError);
+		bridge.on(KeyvEvents.ERROR, onBridgeError);
+
+		keyv.setStore(new Map());
+		const error = new Error("explicit bridge failure");
+		legacyStore.emit(KeyvEvents.ERROR, error);
+		expect(onKeyvError).not.toHaveBeenCalled();
+		expect(onBridgeError).toHaveBeenCalledExactlyOnceWith(error);
+	});
+
+	test("preserves and restores bridged error forwarding on self-reassignment, sharing, and restore", async () => {
+		class LegacyStore extends EventEmitter {
+			async get() {
+				return "old";
+			}
+
+			async set() {
+				return true;
+			}
+
+			async delete() {
+				this.emit(KeyvEvents.ERROR, new Error("delete failed"));
+				return false;
+			}
+
+			async clear() {}
+		}
+
+		// Self-reassignment of an internally bridged store keeps forwarding active.
+		const selfStore = new LegacyStore();
+		const selfKeyv = new Keyv({ store: selfStore });
+		const onSelfError = vi.fn();
+		selfKeyv.on(KeyvEvents.ERROR, onSelfError);
+		selfKeyv.setStore(selfKeyv.store);
+		expect(selfStore.listenerCount(KeyvEvents.ERROR)).toBe(1);
+		expect(await selfKeyv.set("k", "v", 0)).toBe(false);
+		expect(onSelfError).toHaveBeenCalledTimes(1);
+
+		// Replacing one Keyv sharing the same bridge keeps forwarding active for the other.
+		const sharedStore = new LegacyStore();
+		const owner = new Keyv({ store: sharedStore });
+		const shared = new Keyv({ store: owner.store });
+		const onSharedError = vi.fn();
+		shared.on(KeyvEvents.ERROR, onSharedError);
+		owner.setStore(new Map());
+		expect(sharedStore.listenerCount(KeyvEvents.ERROR)).toBe(1);
+		expect(await shared.set("k", "v", 0)).toBe(false);
+		expect(onSharedError).toHaveBeenCalledTimes(1);
+
+		// Restoring a previously detached bridge re-attaches error forwarding cleanly.
+		const restoreStore = new LegacyStore();
+		const restoreKeyv = new Keyv({ store: restoreStore });
+		const heldBridge = restoreKeyv.store;
+		const onRestoreError = vi.fn();
+		restoreKeyv.on(KeyvEvents.ERROR, onRestoreError);
+		restoreKeyv.setStore(new Map());
+		expect(restoreStore.listenerCount(KeyvEvents.ERROR)).toBe(0);
+		restoreKeyv.setStore(heldBridge);
+		expect(restoreStore.listenerCount(KeyvEvents.ERROR)).toBe(1);
+		expect(await restoreKeyv.set("k", "v", 0)).toBe(false);
+		expect(onRestoreError).toHaveBeenCalledTimes(1);
+
+		// Switching an on-only bridged store A -> B -> A does not duplicate forwarding.
+		const createOnOnlyStore = () => {
+			const errorListeners: Array<(error: unknown) => void> = [];
+			return {
+				errorListeners,
+				async get() {
+					return undefined;
+				},
+				async set() {
+					return true;
+				},
+				async delete() {
+					return false;
+				},
+				async clear() {},
+				on(event: string, listener: (error: unknown) => void) {
+					if (event === KeyvEvents.ERROR) {
+						errorListeners.push(listener);
+					}
+				},
+				emitError(error: Error) {
+					for (const listener of errorListeners) {
+						listener(error);
+					}
+				},
+			};
+		};
+		const storeA = createOnOnlyStore();
+		const storeB = createOnOnlyStore();
+		const onOnlyBridge = new KeyvBridgeAdapter(storeA);
+		const onOnlyKeyv = new Keyv({ store: onOnlyBridge });
+		const onOnlyErrors: Error[] = [];
+		onOnlyKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			onOnlyErrors.push(error);
+		});
+		onOnlyBridge.store = storeB;
+		storeA.emitError(new Error("stale storeA error"));
+		expect(onOnlyErrors).toHaveLength(0);
+		onOnlyBridge.store = storeA;
+		const restoredError = new Error("restored storeA error");
+		storeA.emitError(restoredError);
+		expect(onOnlyErrors).toEqual([restoredError]);
+
+		// Repeatedly passing a raw on-only store to setStore forwards each error once and stays silent after replacement.
+		const repeatedStore = createOnOnlyStore();
+		const repeatedKeyv = new Keyv({ store: repeatedStore });
+		const repeatedErrors: Error[] = [];
+		repeatedKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			repeatedErrors.push(error);
+		});
+		for (let i = 0; i < 3; i++) {
+			repeatedKeyv.setStore(repeatedStore);
+		}
+		const repeatedError = new Error("repeated raw on-only error");
+		repeatedStore.emitError(repeatedError);
+		expect(repeatedErrors).toEqual([repeatedError]);
+		repeatedKeyv.setStore(new Map());
+		repeatedStore.emitError(new Error("after replacement"));
+		expect(repeatedErrors).toEqual([repeatedError]);
+
+		// A failed on() registration does not poison subsequent retries.
+		let calls = 0;
+		const flakyListeners: Array<(error: unknown) => void> = [];
+		const flakyStore = {
+			async get() {
+				return undefined;
+			},
+			async set() {
+				return true;
+			},
+			async delete() {
+				return false;
+			},
+			async clear() {},
+			on(event: string, listener: (error: unknown) => void) {
+				if (event !== KeyvEvents.ERROR) {
+					return;
+				}
+				calls++;
+				if (calls === 1) {
+					throw new Error("registration failed");
+				}
+				flakyListeners.push(listener);
+			},
+		};
+		const retryKeyv = new Keyv({ namespace: "tenant" });
+		const priorStore = retryKeyv.store;
+		const retryErrors: Error[] = [];
+		retryKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			retryErrors.push(error);
+		});
+		expect(() => retryKeyv.setStore(flakyStore)).toThrow("registration failed");
+		expect(retryKeyv.store).toBe(priorStore);
+		expect(retryKeyv.store.namespace).toBe("tenant");
+		retryKeyv.setStore(flakyStore);
+		expect(flakyListeners).toHaveLength(1);
+		const retryError = new Error("after retry");
+		flakyListeners[0](retryError);
+		expect(retryErrors).toEqual([retryError]);
+
+		// Failed registration on an explicit bridge rolls back the bridge's error listener.
+		let bridgeCalls = 0;
+		const explicitFlakyListeners: Array<(error: unknown) => void> = [];
+		const explicitFlakyStore = {
+			async get() {
+				return undefined;
+			},
+			async set() {
+				return true;
+			},
+			async delete() {
+				return false;
+			},
+			async clear() {},
+			on(event: string, listener: (error: unknown) => void) {
+				if (event !== KeyvEvents.ERROR) {
+					return;
+				}
+				bridgeCalls++;
+				if (bridgeCalls === 1) {
+					throw new Error("explicit registration failed");
+				}
+				explicitFlakyListeners.push(listener);
+			},
+		};
+		const explicitBridge = new KeyvBridgeAdapter(explicitFlakyStore);
+		expect(() => new Keyv({ store: explicitBridge })).toThrow("explicit registration failed");
+		expect(explicitBridge.listenerCount(KeyvEvents.ERROR)).toBe(0);
+		const recoveredKeyv = new Keyv({ store: explicitBridge });
+		const recoveredErrors: Error[] = [];
+		recoveredKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			recoveredErrors.push(error);
+		});
+		const recoveredError = new Error("recovered bridge error");
+		explicitFlakyListeners[0](recoveredError);
+		expect(recoveredErrors).toEqual([recoveredError]);
+
+		// Registration that adds a listener before throwing cleans up the stale listener.
+		class ThrowAfterRegisterStore extends EventEmitter {
+			private shouldFail = true;
+			async get() {
+				return undefined;
+			}
+			async set() {
+				return true;
+			}
+			async delete() {
+				return false;
+			}
+			async clear() {}
+			public override on(event: string | symbol, listener: (...args: unknown[]) => void): this {
+				super.on(event, listener);
+				if (event === KeyvEvents.ERROR && this.shouldFail) {
+					this.shouldFail = false;
+					throw new Error("registered then failed");
+				}
+				return this;
+			}
+		}
+		const throwAfterStore = new ThrowAfterRegisterStore();
+		const rollbackKeyv = new Keyv();
+		const rollbackErrors: Error[] = [];
+		rollbackKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			rollbackErrors.push(error);
+		});
+		expect(() => rollbackKeyv.setStore(throwAfterStore)).toThrow("registered then failed");
+		expect(throwAfterStore.listenerCount(KeyvEvents.ERROR)).toBe(0);
+		rollbackKeyv.setStore(throwAfterStore);
+		expect(throwAfterStore.listenerCount(KeyvEvents.ERROR)).toBe(1);
+		const afterRollbackError = new Error("single delivery");
+		throwAfterStore.emit(KeyvEvents.ERROR, afterRollbackError);
+		expect(rollbackErrors).toEqual([afterRollbackError]);
+
+		// A throwing removeListener event on the old store still leaves the replacement consistent.
+		const throwingDetachOld = new LegacyStore();
+		const throwingDetachNext = new LegacyStore();
+		const detachBridge = new KeyvBridgeAdapter(throwingDetachOld);
+		const detachKeyv = new Keyv({ store: detachBridge });
+		const detachErrors: Error[] = [];
+		detachKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			detachErrors.push(error);
+		});
+		throwingDetachOld.once("removeListener", (name) => {
+			if (name === KeyvEvents.ERROR) {
+				throw new Error("detach hook failed");
+			}
+		});
+		expect(() => {
+			detachBridge.store = throwingDetachNext;
+		}).toThrow("detach hook failed");
+		expect(detachBridge.store).toBe(throwingDetachNext);
+		expect(throwingDetachOld.listenerCount(KeyvEvents.ERROR)).toBe(0);
+		expect(throwingDetachNext.listenerCount(KeyvEvents.ERROR)).toBe(1);
+		const nextStoreError = new Error("next store active");
+		throwingDetachNext.emit(KeyvEvents.ERROR, nextStoreError);
+		expect(detachErrors).toEqual([nextStoreError]);
+
+		// Re-setting the same store after it cleared listeners (e.g. on disconnect) restores forwarding.
+		class ReusableStore extends KeyvMemoryAdapter {
+			public override async disconnect(): Promise<void> {
+				this.removeAllListeners();
+			}
+		}
+		const reusableStore = new ReusableStore(new Map());
+		const reusableKeyv = new Keyv({ store: reusableStore });
+		const reusableErrors: Error[] = [];
+		reusableKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			reusableErrors.push(error);
+		});
+		await reusableKeyv.disconnect();
+		reusableKeyv.setStore(reusableStore);
+		expect(reusableStore.listenerCount(KeyvEvents.ERROR)).toBe(1);
+		const reconnectedError = new Error("connection lost");
+		reusableStore.emit(KeyvEvents.ERROR, reconnectedError);
+		expect(reusableErrors).toEqual([reconnectedError]);
+
+		// Re-setting an on-only legacy store after disconnect clears its listeners restores forwarding.
+		const onOnlyReconnectListeners: Array<(error: unknown) => void> = [];
+		const onOnlyMap = new Map<string, unknown>();
+		const onOnlyReconnectStore = {
+			async get(key: string) {
+				return onOnlyMap.get(key);
+			},
+			async set(key: string, value: unknown) {
+				onOnlyMap.set(key, value);
+				return true;
+			},
+			async delete() {
+				for (const listener of onOnlyReconnectListeners) {
+					listener(new Error("delete failed"));
+				}
+				return false;
+			},
+			async clear() {
+				onOnlyMap.clear();
+			},
+			on(event: string, listener: (error: unknown) => void) {
+				if (event === KeyvEvents.ERROR) {
+					onOnlyReconnectListeners.push(listener);
+				}
+			},
+			async disconnect() {
+				onOnlyReconnectListeners.length = 0;
+			},
+		};
+		const onOnlyReconnectKeyv = new Keyv({ store: onOnlyReconnectStore });
+		const onOnlyReconnectErrors: string[] = [];
+		onOnlyReconnectKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			onOnlyReconnectErrors.push(error.message);
+		});
+		await onOnlyReconnectKeyv.set("k", "old");
+		await onOnlyReconnectKeyv.disconnect();
+		onOnlyReconnectKeyv.setStore(onOnlyReconnectStore);
+		expect(onOnlyReconnectListeners).toHaveLength(1);
+		expect(await onOnlyReconnectKeyv.set("k", "v", 0)).toBe(false);
+		expect(onOnlyReconnectErrors).toEqual(["delete failed"]);
+		expect(await onOnlyReconnectKeyv.get("k")).toBe("old");
+
+		// A throwing namespace setter rolls back store replacement and listener registration.
+		const previousStable = new KeyvMemoryAdapter(new Map());
+		const failingNamespaceStore = new KeyvMemoryAdapter(new Map());
+		Object.defineProperty(failingNamespaceStore, "namespace", {
+			configurable: true,
+			get: () => undefined,
+			set: () => {
+				throw new Error("namespace rejected");
+			},
+		});
+		const nsKeyv = new Keyv({ store: previousStable, namespace: "app" });
+		const nsErrors: Error[] = [];
+		nsKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			nsErrors.push(error);
+		});
+		expect(() => nsKeyv.setStore(failingNamespaceStore)).toThrow("namespace rejected");
+		expect(nsKeyv.store).toBe(previousStable);
+		expect(previousStable.listenerCount(KeyvEvents.ERROR)).toBe(1);
+		expect(failingNamespaceStore.listenerCount(KeyvEvents.ERROR)).toBe(0);
+		const stableError = new Error("previous store still active");
+		previousStable.emit(KeyvEvents.ERROR, stableError);
+		expect(nsErrors).toEqual([stableError]);
+
+		// A throwing namespace setter on a bridged store preserves bridge.namespace and rolls back same-store reattach.
+		class NamespacedLegacyStore extends LegacyStore {
+			private _ns: string | undefined = "initial";
+			public rejectNamespace = false;
+			public get namespace(): string | undefined {
+				return this._ns;
+			}
+			public set namespace(value: string | undefined) {
+				if (this.rejectNamespace) {
+					throw new Error("bridge namespace rejected");
+				}
+				this._ns = value;
+			}
+			async has() {
+				return false;
+			}
+			async getMany() {
+				return [];
+			}
+			async setMany() {
+				return [];
+			}
+			async deleteMany() {
+				return [];
+			}
+			async hasMany() {
+				return [];
+			}
+			async disconnect() {
+				this.removeAllListeners();
+			}
+		}
+		const nsLegacy = new NamespacedLegacyStore();
+		const nsBridge = new KeyvBridgeAdapter(nsLegacy);
+		nsLegacy.rejectNamespace = true;
+		expect(() => {
+			nsBridge.namespace = "next";
+		}).toThrow("bridge namespace rejected");
+		expect(nsBridge.namespace).toBe("initial");
+
+		const sameNsStore = new ReusableStore(new Map());
+		const sameNsKeyv = new Keyv({ store: sameNsStore, namespace: "app" });
+		await sameNsKeyv.disconnect();
+		expect(sameNsStore.listenerCount(KeyvEvents.ERROR)).toBe(0);
+		Object.defineProperty(sameNsStore, "namespace", {
+			configurable: true,
+			get: () => "app",
+			set: () => {
+				throw new Error("same-store namespace rejected");
+			},
+		});
+		expect(() => sameNsKeyv.setStore(sameNsStore)).toThrow("same-store namespace rejected");
+		expect(sameNsStore.listenerCount(KeyvEvents.ERROR)).toBe(0);
+
+		// A removeListener-only store keeps its existing listener if same-store reattach fails.
+		let failRemoveOnlyOn = false;
+		const removeOnlyListeners = new Set<(...args: unknown[]) => void>();
+		const removeOnlyStore = {
+			capabilities: { expires: true },
+			get: async () => undefined,
+			set: async () => true,
+			setMany: async () => [],
+			delete: async () => false,
+			deleteMany: async () => [],
+			clear: async () => {},
+			has: async () => false,
+			hasMany: async () => [],
+			getMany: async () => [],
+			on: (_event: string, listener: (...args: unknown[]) => void) => {
+				if (failRemoveOnlyOn) {
+					throw new Error("remove-only reattach failed");
+				}
+				removeOnlyListeners.add(listener);
+			},
+			removeListener: (_event: string, listener: (...args: unknown[]) => void) => {
+				removeOnlyListeners.delete(listener);
+			},
+		};
+		const removeOnlyKeyv = new Keyv({ store: removeOnlyStore as unknown as KeyvStorageAdapter });
+		const removeOnlyErrors: Error[] = [];
+		removeOnlyKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			removeOnlyErrors.push(error);
+		});
+		failRemoveOnlyOn = true;
+		expect(() => removeOnlyKeyv.setStore(removeOnlyStore as unknown as KeyvStorageAdapter)).toThrow(
+			"remove-only reattach failed",
+		);
+		expect(removeOnlyListeners.size).toBe(1);
+		const stillAttachedError = new Error("still attached");
+		for (const listener of removeOnlyListeners) {
+			listener(stillAttachedError);
+		}
+		expect(removeOnlyErrors).toEqual([stillAttachedError]);
+
+		// Synchronous error emitted inside legacy store.on() is forwarded rather than dropped.
+		class SyncEmitOnRegisterStore extends LegacyStore {
+			public override on(event: string | symbol, listener: (...args: unknown[]) => void): this {
+				super.on(event, listener);
+				if (event === KeyvEvents.ERROR) {
+					this.emit(KeyvEvents.ERROR, new Error("sync registration error"));
+				}
+				return this;
+			}
+		}
+		const syncEmitStore = new SyncEmitOnRegisterStore();
+		const syncEmitKeyv = new Keyv();
+		const syncEmitErrors: string[] = [];
+		syncEmitKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			syncEmitErrors.push(error.message);
+		});
+		syncEmitKeyv.setStore(syncEmitStore);
+		expect(syncEmitErrors).toEqual(["sync registration error"]);
+
+		// Reentrant bridge.on("error", ...) inside a store's newListener hook does not register duplicate handlers.
+		const reentrantStore = new LegacyStore();
+		const reentrantBridge = new KeyvBridgeAdapter(reentrantStore);
+		const extraListener = vi.fn();
+		const firstListener = vi.fn();
+		reentrantStore.once("newListener", (event) => {
+			if (event === KeyvEvents.ERROR) {
+				reentrantBridge.on(KeyvEvents.ERROR, extraListener);
+			}
+		});
+		reentrantBridge.on(KeyvEvents.ERROR, firstListener);
+		expect(reentrantStore.listenerCount(KeyvEvents.ERROR)).toBe(1);
+		reentrantBridge.off(KeyvEvents.ERROR, firstListener);
+		reentrantBridge.off(KeyvEvents.ERROR, extraListener);
+		expect(reentrantStore.listenerCount(KeyvEvents.ERROR)).toBe(0);
+
+		// Same-store reassignment after disconnect restores listener before applying namespace so namespace error events are forwarded.
+		class EmitOnNamespaceStore extends ReusableStore {
+			private _ns?: string;
+			public emitOnNamespace = false;
+			public override get namespace(): string | undefined {
+				return this._ns;
+			}
+			public override set namespace(value: string | undefined) {
+				this._ns = value;
+				if (this.emitOnNamespace) {
+					this.emit(KeyvEvents.ERROR, new Error("namespace warning"));
+				}
+			}
+		}
+		const emitNsStore = new EmitOnNamespaceStore(new Map());
+		const emitNsKeyv = new Keyv({ store: emitNsStore, namespace: "app" });
+		const emitNsErrors: string[] = [];
+		emitNsKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			emitNsErrors.push(error.message);
+		});
+		await emitNsKeyv.disconnect();
+		expect(emitNsStore.listenerCount(KeyvEvents.ERROR)).toBe(0);
+		emitNsStore.emitOnNamespace = true;
+		emitNsKeyv.setStore(emitNsStore);
+		expect(emitNsStore.listenerCount(KeyvEvents.ERROR)).toBe(1);
+		expect(emitNsErrors).toEqual(["namespace warning"]);
+
+		// Replacing bridge.store when the new store synchronously consumes the last once("error") listener still detaches the old store.
+		const onceOldStore = new LegacyStore();
+		const onceNextStore = new SyncEmitOnRegisterStore();
+		const onceBridge = new KeyvBridgeAdapter(onceOldStore);
+		const onceErrors: string[] = [];
+		onceBridge.once(KeyvEvents.ERROR, (error: Error) => {
+			onceErrors.push(error.message);
+		});
+		expect(onceOldStore.listenerCount(KeyvEvents.ERROR)).toBe(1);
+		onceBridge.store = onceNextStore;
+		expect(onceErrors).toEqual(["sync registration error"]);
+		expect(onceOldStore.listenerCount(KeyvEvents.ERROR)).toBe(0);
+		expect(onceNextStore.listenerCount(KeyvEvents.ERROR)).toBe(0);
+
+		// Throwing inside the last once("error") callback during bridge.store replacement still detaches the old store.
+		const throwingOnceOld = new LegacyStore();
+		const throwingOnceNext = new SyncEmitOnRegisterStore();
+		const throwingOnceBridge = new KeyvBridgeAdapter(throwingOnceOld);
+		throwingOnceBridge.once(KeyvEvents.ERROR, () => {
+			throw new Error("once handler failed");
+		});
+		expect(() => {
+			throwingOnceBridge.store = throwingOnceNext;
+		}).toThrow("once handler failed");
+		expect(throwingOnceOld.listenerCount(KeyvEvents.ERROR)).toBe(0);
+		expect(throwingOnceNext.listenerCount(KeyvEvents.ERROR)).toBe(0);
+
+		// Reassigning the same raw legacy store when a newListener hook emits before registration still delivers the error once.
+		const newListenerEmitStore = new LegacyStore();
+		const newListenerKeyv = new Keyv({ store: newListenerEmitStore });
+		const newListenerErrors: string[] = [];
+		newListenerKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			newListenerErrors.push(error.message);
+		});
+		newListenerEmitStore.once("newListener", (event) => {
+			if (event === KeyvEvents.ERROR) {
+				newListenerEmitStore.emit(KeyvEvents.ERROR, new Error("emitted in newListener"));
+			}
+		});
+		newListenerKeyv.setStore(newListenerEmitStore);
+		expect(newListenerErrors).toEqual(["emitted in newListener"]);
+		expect(newListenerEmitStore.listenerCount(KeyvEvents.ERROR)).toBe(1);
+
+		// Reassigning the same raw legacy store that emits during on() delivers the error once (not twice).
+		const dupSyncStore = new SyncEmitOnRegisterStore();
+		const dupSyncKeyv = new Keyv();
+		const dupSyncErrors: string[] = [];
+		dupSyncKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			dupSyncErrors.push(error.message);
+		});
+		dupSyncKeyv.setStore(dupSyncStore);
+		expect(dupSyncErrors).toEqual(["sync registration error"]);
+		dupSyncKeyv.setStore(dupSyncStore);
+		expect(dupSyncErrors).toEqual(["sync registration error", "sync registration error"]);
+		expect(dupSyncStore.listenerCount(KeyvEvents.ERROR)).toBe(1);
+
+		// Nested synchronous error emitted from a Keyv error handler during shared-store reassignment is deduplicated cleanly.
+		const nestedSeen: string[] = [];
+		dupSyncKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			nestedSeen.push(error.message);
+		});
+		dupSyncKeyv.once(KeyvEvents.ERROR, () => {
+			dupSyncStore.emit(KeyvEvents.ERROR, new Error("nested error"));
+		});
+		dupSyncKeyv.setStore(dupSyncStore);
+		expect(nestedSeen).toEqual(["sync registration error", "nested error"]);
+		expect(dupSyncStore.listenerCount(KeyvEvents.ERROR)).toBe(1);
+
+		// Replacing with an adapter whose `.store` getter throws still installs and wires up the replacement.
+		const throwingGetterNext = new KeyvMemoryAdapter(new Map());
+		Object.defineProperty(throwingGetterNext, "store", {
+			configurable: true,
+			get: () => {
+				throw new Error("disconnected store getter");
+			},
+		});
+		const throwingGetterPrev = new KeyvMemoryAdapter(new Map());
+		const throwingGetterKeyv = new Keyv({ store: throwingGetterPrev });
+		const throwingGetterErrors: string[] = [];
+		throwingGetterKeyv.on(KeyvEvents.ERROR, (error: Error) => {
+			throwingGetterErrors.push(error.message);
+		});
+		throwingGetterKeyv.setStore(throwingGetterNext);
+		expect(throwingGetterKeyv.store).toBe(throwingGetterNext);
+		expect(throwingGetterPrev.listenerCount(KeyvEvents.ERROR)).toBe(0);
+		expect(throwingGetterNext.listenerCount(KeyvEvents.ERROR)).toBe(1);
+		throwingGetterNext.emit(KeyvEvents.ERROR, new Error("replacement works"));
+		expect(throwingGetterErrors).toEqual(["replacement works"]);
+
+		// Reentrant setStore(C) inside an error handler triggered during setStore(B) keeps C active and detaches A and B.
+		const storeAFirst = new KeyvMemoryAdapter(new Map());
+		const storeBSync = new SyncEmitOnRegisterStore();
+		const storeCFinal = new KeyvMemoryAdapter(new Map());
+		const reentrantKeyv = new Keyv({ store: storeAFirst });
+		reentrantKeyv.on(KeyvEvents.ERROR, () => {
+			reentrantKeyv.setStore(storeCFinal);
+		});
+		reentrantKeyv.setStore(storeBSync);
+		expect(reentrantKeyv.store).toBe(storeCFinal);
+		expect(storeAFirst.listenerCount(KeyvEvents.ERROR)).toBe(0);
+		expect(storeBSync.listenerCount(KeyvEvents.ERROR)).toBe(0);
+		expect(storeCFinal.listenerCount(KeyvEvents.ERROR)).toBe(1);
 	});
 });
 

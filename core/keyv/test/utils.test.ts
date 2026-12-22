@@ -34,8 +34,6 @@ describe("calculateExpires", () => {
 
 	test("should return undefined for invalid inputs", () => {
 		expect(calculateExpires(undefined)).toBeUndefined();
-		expect(calculateExpires(0)).toBeUndefined();
-		expect(calculateExpires(-100)).toBeUndefined();
 		expect(calculateExpires(Number.NaN)).toBeUndefined();
 		expect(calculateExpires(Number.POSITIVE_INFINITY)).toBeUndefined();
 	});
@@ -61,20 +59,24 @@ describe("resolveTtl", () => {
 		expect(resolveTtl(3000, 5000)).toBe(3000);
 	});
 
-	test("should return undefined for invalid ttl values", () => {
-		expect(resolveTtl(0, 5000)).toBeUndefined();
-		expect(resolveTtl(0, undefined)).toBeUndefined();
-		expect(resolveTtl(-1, 5000)).toBeUndefined();
-		expect(resolveTtl(-1000, undefined)).toBeUndefined();
+	test("should return an explicit ttl of zero or less as it is", () => {
+		expect(resolveTtl(0, 5000)).toBe(0);
+		expect(resolveTtl(0, undefined)).toBe(0);
+		expect(resolveTtl(-1, 5000)).toBe(-1);
+		expect(resolveTtl(-1000, undefined)).toBe(-1000);
+		expect(resolveTtl(Number.NEGATIVE_INFINITY, 5000)).toBe(Number.NEGATIVE_INFINITY);
+	});
+
+	test("should return undefined for an explicit ttl that gives no expiry", () => {
 		expect(resolveTtl(Number.NaN, 5000)).toBeUndefined();
 		expect(resolveTtl(Number.POSITIVE_INFINITY, 5000)).toBeUndefined();
-		expect(resolveTtl(Number.NEGATIVE_INFINITY, 5000)).toBeUndefined();
 	});
 
 	test("should return undefined for invalid defaultTtl values", () => {
 		expect(resolveTtl(undefined, 0)).toBeUndefined();
 		expect(resolveTtl(undefined, -100)).toBeUndefined();
 		expect(resolveTtl(undefined, Number.NaN)).toBeUndefined();
+		expect(resolveTtl(undefined, Number.POSITIVE_INFINITY)).toBeUndefined();
 	});
 });
 

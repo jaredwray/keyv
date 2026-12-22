@@ -30,6 +30,7 @@ import {
 	deleteExpiredKeys,
 	deprecatedHookAliases,
 	isDataExpired,
+	isTtlExpired,
 	resolveTtl,
 	returnsPromise,
 	toStoreExpires,
@@ -136,9 +137,51 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	 */
 	private _checkExpired = true;
 
-	private readonly _onStoreError = (error: KeyvAny): void => {
-		this.emit(KeyvEvents.ERROR, error);
+	private _onStoreError: (error: KeyvAny) => void = this.createStoreErrorListener();
+
+	private _pendingSharedStoreError?: {
+		previousListener: (error: KeyvAny) => void;
+		nextListener: (error: KeyvAny) => void;
+		suppressedErrors: unknown[];
 	};
+
+	private createStoreErrorListener(): (error: KeyvAny) => void {
+		const listener = (error: KeyvAny): void => {
+			const pending = this._pendingSharedStoreError;
+			if (pending && this._onStoreError === pending.nextListener) {
+				if (listener === pending.previousListener) {
+					pending.suppressedErrors.push(error);
+					this._storeErrors++;
+					this.emit(KeyvEvents.ERROR, error);
+					return;
+				}
+
+				if (
+					listener === pending.nextListener &&
+					pending.suppressedErrors.length > 0 &&
+					Object.is(pending.suppressedErrors.at(-1), error)
+				) {
+					pending.suppressedErrors.pop();
+					return;
+				}
+			}
+
+			if (this._onStoreError !== listener) {
+				return;
+			}
+
+			this._storeErrors++;
+			this.emit(KeyvEvents.ERROR, error);
+		};
+		return listener;
+	}
+
+	/**
+	 * The number of `error` events that the storage adapter emitted. Some adapters do not reject
+	 * when an operation fails: they emit `error` and resolve. Keyv compares this count before and
+	 * after a store call to find that the call possibly failed (see {@link deleteExpired}).
+	 */
+	private _storeErrors = 0;
 
 	/**
 	 * Get the current storage adapter.
@@ -359,26 +402,265 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	 */
 	public setStore(store: KeyvStorageAdapter | KeyvMapAny): void {
 		const nextStore = this.resolveStore(store);
-		const detach = this._store?.off ?? this._store?.removeListener;
-		if (typeof detach === "function") {
-			detach.call(this._store, KeyvEvents.ERROR, this._onStoreError);
+		const previousStore = this._store;
+		if (previousStore === nextStore) {
+			let attachedSameStore = false;
+			let swappedPreviousListener: ((error: KeyvAny) => void) | undefined;
+			let swappedNextListener: ((error: KeyvAny) => void) | undefined;
+			const expectedListenerBefore = this._onStoreError;
+			const detach = nextStore.off ?? nextStore.removeListener;
+
+			if (typeof nextStore.on === "function") {
+				const listenersFn = (nextStore as { listeners?: (event: string) => unknown[] }).listeners;
+				if (typeof listenersFn === "function") {
+					if (!listenersFn.call(nextStore, KeyvEvents.ERROR).includes(this._onStoreError)) {
+						try {
+							nextStore.on(KeyvEvents.ERROR, this._onStoreError);
+							attachedSameStore = true;
+						} catch (error) {
+							if (this._onStoreError === expectedListenerBefore && typeof detach === "function") {
+								try {
+									detach.call(nextStore, KeyvEvents.ERROR, this._onStoreError);
+								} catch {
+									// Preserve the original registration error.
+								}
+							}
+
+							throw error;
+						}
+
+						if (this._onStoreError !== expectedListenerBefore) {
+							if (typeof detach === "function") {
+								detach.call(nextStore, KeyvEvents.ERROR, expectedListenerBefore);
+							}
+
+							return;
+						}
+					}
+				} else if (typeof detach === "function") {
+					swappedPreviousListener = this._onStoreError;
+					swappedNextListener = this.createStoreErrorListener();
+					this._onStoreError = swappedNextListener;
+					try {
+						nextStore.on(KeyvEvents.ERROR, swappedNextListener);
+					} catch (error) {
+						if (this._onStoreError === swappedNextListener) {
+							this._onStoreError = swappedPreviousListener;
+						}
+
+						try {
+							detach.call(nextStore, KeyvEvents.ERROR, swappedNextListener);
+						} catch {
+							// Preserve the original registration error.
+						}
+
+						if (this._onStoreError !== swappedPreviousListener) {
+							try {
+								detach.call(nextStore, KeyvEvents.ERROR, swappedPreviousListener);
+							} catch {
+								// Preserve the original registration error.
+							}
+						}
+
+						throw error;
+					}
+
+					if (this._onStoreError !== swappedNextListener) {
+						detach.call(nextStore, KeyvEvents.ERROR, swappedNextListener);
+						detach.call(nextStore, KeyvEvents.ERROR, swappedPreviousListener);
+						return;
+					}
+				}
+			}
+
+			const activeListener = swappedNextListener ?? expectedListenerBefore;
+			try {
+				if (this._namespace !== undefined) {
+					this._store.namespace = this._namespace;
+				} else {
+					this.sanitizeStoreNamespace();
+				}
+			} catch (error) {
+				if (swappedPreviousListener && swappedNextListener && typeof detach === "function") {
+					if (this._onStoreError === swappedNextListener) {
+						this._onStoreError = swappedPreviousListener;
+					}
+
+					try {
+						detach.call(nextStore, KeyvEvents.ERROR, swappedNextListener);
+					} catch {
+						// Preserve the original namespace error.
+					}
+
+					if (this._onStoreError !== swappedPreviousListener) {
+						try {
+							detach.call(nextStore, KeyvEvents.ERROR, swappedPreviousListener);
+						} catch {
+							// Preserve the original namespace error.
+						}
+					}
+				} else if (attachedSameStore && typeof detach === "function") {
+					try {
+						detach.call(nextStore, KeyvEvents.ERROR, expectedListenerBefore);
+					} catch {
+						// Preserve the original namespace error.
+					}
+				}
+
+				throw error;
+			}
+
+			if (this._onStoreError !== activeListener) {
+				if (typeof detach === "function") {
+					detach.call(nextStore, KeyvEvents.ERROR, activeListener);
+					if (swappedPreviousListener) {
+						detach.call(nextStore, KeyvEvents.ERROR, swappedPreviousListener);
+					}
+				}
+
+				return;
+			}
+
+			if (swappedPreviousListener && typeof detach === "function") {
+				detach.call(nextStore, KeyvEvents.ERROR, swappedPreviousListener);
+			}
+
+			return;
+		}
+
+		const previousListener = this._onStoreError;
+		const nextListener = this.createStoreErrorListener();
+		const rollbackNext = nextStore.off ?? nextStore.removeListener;
+		const detachPrevious = previousStore?.off ?? previousStore?.removeListener;
+		let attachedNext = false;
+
+		let previousWrapped: unknown;
+		let nextWrapped: unknown;
+		try {
+			previousWrapped = (previousStore as { store?: unknown } | undefined)?.store;
+			nextWrapped = (nextStore as { store?: unknown }).store;
+		} catch {
+			previousWrapped = undefined;
+			nextWrapped = undefined;
 		}
 
 		this._store = nextStore;
-		if (typeof this._store.on === "function") {
-			this._store.on(KeyvEvents.ERROR, this._onStoreError);
+		this._onStoreError = nextListener;
+
+		if (typeof nextStore.on === "function") {
+			const previousPending = this._pendingSharedStoreError;
+			const sharedPending =
+				previousWrapped !== undefined && previousWrapped === nextWrapped
+					? {
+							previousListener,
+							nextListener,
+							suppressedErrors: [] as unknown[],
+						}
+					: undefined;
+			if (sharedPending) {
+				this._pendingSharedStoreError = sharedPending;
+			}
+
+			try {
+				nextStore.on(KeyvEvents.ERROR, nextListener);
+				attachedNext = true;
+			} catch (error) {
+				const stillCurrent = this._onStoreError === nextListener;
+				if (stillCurrent) {
+					this._store = previousStore;
+					this._onStoreError = previousListener;
+				}
+
+				if (typeof rollbackNext === "function") {
+					try {
+						rollbackNext.call(nextStore, KeyvEvents.ERROR, nextListener);
+					} catch {
+						// Preserve the original registration error.
+					}
+				}
+
+				if (!stillCurrent && previousStore && typeof detachPrevious === "function") {
+					try {
+						detachPrevious.call(previousStore, KeyvEvents.ERROR, previousListener);
+					} catch {
+						// Preserve the original registration error.
+					}
+				}
+
+				throw error;
+			} finally {
+				if (sharedPending && this._pendingSharedStoreError === sharedPending) {
+					this._pendingSharedStoreError = previousPending;
+				}
+			}
+
+			if (this._onStoreError !== nextListener) {
+				if (typeof rollbackNext === "function") {
+					rollbackNext.call(nextStore, KeyvEvents.ERROR, nextListener);
+				}
+
+				if (previousStore && typeof detachPrevious === "function") {
+					detachPrevious.call(previousStore, KeyvEvents.ERROR, previousListener);
+				}
+
+				return;
+			}
 		}
 
-		if (this._namespace !== undefined) {
-			this._store.namespace = this._namespace;
-		} else {
-			this.sanitizeStoreNamespace();
+		try {
+			if (this._namespace !== undefined) {
+				this._store.namespace = this._namespace;
+			} else {
+				this.sanitizeStoreNamespace();
+			}
+		} catch (error) {
+			const stillCurrent = this._onStoreError === nextListener;
+			if (stillCurrent) {
+				this._store = previousStore;
+				this._onStoreError = previousListener;
+			}
+
+			if (attachedNext && typeof rollbackNext === "function") {
+				try {
+					rollbackNext.call(nextStore, KeyvEvents.ERROR, nextListener);
+				} catch {
+					// Preserve the original namespace error.
+				}
+			}
+
+			if (!stillCurrent && previousStore && typeof detachPrevious === "function") {
+				try {
+					detachPrevious.call(previousStore, KeyvEvents.ERROR, previousListener);
+				} catch {
+					// Preserve the original namespace error.
+				}
+			}
+
+			throw error;
+		}
+
+		if (this._onStoreError !== nextListener) {
+			if (attachedNext && typeof rollbackNext === "function") {
+				rollbackNext.call(nextStore, KeyvEvents.ERROR, nextListener);
+			}
+
+			if (previousStore && typeof detachPrevious === "function") {
+				detachPrevious.call(previousStore, KeyvEvents.ERROR, previousListener);
+			}
+
+			return;
+		}
+
+		if (previousStore && typeof detachPrevious === "function") {
+			detachPrevious.call(previousStore, KeyvEvents.ERROR, previousListener);
 		}
 	}
 
 	/**
-	 * Sets the TTL, treating zero and negative values as undefined (no TTL).
-	 * @param {number | undefined} ttl The TTL to set in milliseconds.
+	 * Sets the default TTL. A value of zero or less, or `undefined`, means that there is no
+	 * default TTL. This is different from a TTL of zero or less on {@link set}, which deletes
+	 * the key.
+	 * @param {number | undefined} ttl The default TTL to set in milliseconds.
 	 */
 	public setTtl(ttl?: number): void {
 		if (typeof ttl === "number" && ttl <= 0) {
@@ -650,11 +932,14 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	}
 
 	/**
-	 * Set an item to the store
+	 * Set an item to the store. A `ttl` of zero or less means that the entry is already expired:
+	 * Keyv deletes the key and does not write the value.
 	 * @param {string} key the key to use
 	 * @param {Value} value the value of the key
 	 * @param {number} [ttl] time to live in milliseconds. Overrides the instance-level `ttl`.
-	 * @returns {Promise<boolean>} `true` if it was set successfully, `false` on failure.
+	 * Use `undefined` for the instance-level `ttl`, and `Infinity` for no expiry.
+	 * @returns {Promise<boolean>} `true` if it was set successfully, or if the key was deleted
+	 * because the `ttl` was zero or less. `false` on failure.
 	 */
 	public async set<Value = GenericValue>(
 		key: string,
@@ -671,13 +956,21 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 
 		data.ttl = resolveTtl(data.ttl, this._ttl);
 
-		const expires = calculateExpires(data.ttl);
+		if (isTtlExpired(data.ttl)) {
+			// The entry is already expired. Delete the key so that an earlier value does not stay.
+			// Keyv does not write the value, thus it does not examine the value.
+			const notDeleted = await this.deleteExpired([data.key], false);
+			await this.hookWithDeprecated(KeyvHooks.AFTER_SET, { key, value: undefined, ttl });
+			return notDeleted.length === 0;
+		}
 
 		if (typeof data.value === "symbol") {
 			this.emit(KeyvEvents.ERROR, "symbol cannot be serialized");
 			this.emitTelemetry(KeyvEvents.STAT_ERROR, key);
 			return false;
 		}
+
+		const expires = calculateExpires(data.ttl);
 
 		const formattedValue = { value: data.value, expires };
 
@@ -707,9 +1000,12 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	}
 
 	/**
-	 * Set many items to the store
+	 * Set many items to the store. An entry with a `ttl` of zero or less is already expired: Keyv
+	 * deletes its key and does not write its value. When a key is in more than one entry, the last
+	 * entry for that key decides if the key is written or deleted.
 	 * @param {Array<KeyvEntry<Value>>} entries the entries to set
-	 * @returns {Promise<boolean[]>} an array of booleans, one per entry: `true` if set successfully, `false` on failure.
+	 * @returns {Promise<boolean[]>} an array of booleans, one per entry: `true` if it was set
+	 * successfully, or if its key was deleted because the `ttl` was zero or less. `false` on failure.
 	 */
 	public async setMany<Value = GenericValue>(entries: KeyvEntry<Value>[]): Promise<boolean[]> {
 		entries = entries.map((e) => ({
@@ -721,44 +1017,81 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 			await this.hookWithDeprecated(KeyvHooks.BEFORE_SET_MANY, data);
 			entries = data.entries;
 
-			let results: boolean[] = [];
+			const ttls = entries.map((entry) => resolveTtl(entry.ttl, this._ttl));
 
-			try {
-				const serializedEntries = await Promise.all(
-					entries.map(async ({ key, value, ttl }) => {
-						ttl = resolveTtl(ttl, this._ttl);
+			// The keys to delete: each key whose last entry is already expired.
+			const expiredKeys = new Set<string>();
+			for (const [index, entry] of entries.entries()) {
+				if (isTtlExpired(ttls[index])) {
+					expiredKeys.add(entry.key);
+				} else {
+					expiredKeys.delete(entry.key);
+				}
+			}
 
-						/* v8 ignore next -- @preserve */
-						const expires = calculateExpires(ttl);
+			// The entries to write. An entry is not written when it is expired, or when a later entry
+			// for the same key is expired.
+			const liveIndexes: number[] = [];
+			for (const [index, entry] of entries.entries()) {
+				if (!isTtlExpired(ttls[index]) && !expiredKeys.has(entry.key)) {
+					liveIndexes.push(index);
+				}
+			}
 
-						/* v8 ignore next -- @preserve */
-						if (typeof value === "symbol") {
-							this.emit(KeyvEvents.ERROR, "symbol cannot be serialized");
-							this.emitTelemetry(KeyvEvents.STAT_ERROR, key);
-							throw new Error("symbol cannot be serialized");
+			let results: boolean[] = entries.map(() => true);
+
+			// Do not call the store when each entry is expired: there is nothing to write.
+			if (liveIndexes.length > 0 || entries.length === 0) {
+				const liveKeys = liveIndexes.map((index) => entries[index].key);
+
+				try {
+					const serializedEntries = await Promise.all(
+						liveIndexes.map(async (index) => {
+							const { key, value } = entries[index];
+							const expires = calculateExpires(ttls[index]);
+
+							/* v8 ignore next -- @preserve */
+							if (typeof value === "symbol") {
+								this.emit(KeyvEvents.ERROR, "symbol cannot be serialized");
+								this.emitTelemetry(KeyvEvents.STAT_ERROR, key);
+								throw new Error("symbol cannot be serialized");
+							}
+
+							const formattedValue = { value, expires };
+							const encodedValue = await this.encode(formattedValue);
+							return { key, value: encodedValue, expires };
+						}),
+					);
+					// biome-ignore lint/style/noNonNullAssertion: guaranteed by resolveStore
+					const storeResult = await this._store.setMany!(serializedEntries);
+					if (Array.isArray(storeResult)) {
+						if (liveIndexes.length === entries.length) {
+							results = storeResult as boolean[];
+						} else {
+							for (const [position, index] of liveIndexes.entries()) {
+								results[index] = storeResult[position] as boolean;
+							}
 						}
+					}
 
-						const formattedValue = { value, expires };
-						const encodedValue = await this.encode(formattedValue);
-						return { key, value: encodedValue, expires };
-					}),
-				);
-				// biome-ignore lint/style/noNonNullAssertion: guaranteed by resolveStore
-				const storeResult = await this._store.setMany!(serializedEntries);
-				/* v8 ignore next -- @preserve */
-				results = Array.isArray(storeResult) ? (storeResult as boolean[]) : entries.map(() => true);
-				this.emitTelemetry(
-					KeyvEvents.STAT_SET,
-					entries.map((e) => e.key),
-				);
-			} catch (error) {
-				this.emit(KeyvEvents.ERROR, error);
-				this.emitTelemetry(
-					KeyvEvents.STAT_ERROR,
-					entries.map((e) => e.key),
-				);
+					this.emitTelemetry(KeyvEvents.STAT_SET, liveKeys);
+				} catch (error) {
+					this.emit(KeyvEvents.ERROR, error);
+					this.emitTelemetry(KeyvEvents.STAT_ERROR, liveKeys);
 
-				results = entries.map(() => false);
+					for (const index of liveIndexes) {
+						results[index] = false;
+					}
+				}
+			}
+
+			if (expiredKeys.size > 0) {
+				const notDeleted = new Set(await this.deleteExpired([...expiredKeys], true));
+				for (const [index, entry] of entries.entries()) {
+					if (notDeleted.has(entry.key)) {
+						results[index] = false;
+					}
+				}
 			}
 
 			await this.hookWithDeprecated(KeyvHooks.AFTER_SET_MANY, { entries, values: results });
@@ -900,24 +1233,7 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 			return false;
 		}
 
-		await this.hookWithDeprecated(KeyvHooks.BEFORE_DELETE, { key });
-
-		let result = true;
-
-		try {
-			result = await this._store.delete(key);
-		} catch (error) {
-			result = false;
-			this.emit(KeyvEvents.ERROR, error);
-			this.emitTelemetry(KeyvEvents.STAT_ERROR, key as string);
-		}
-
-		await this.hookWithDeprecated(KeyvHooks.AFTER_DELETE, {
-			key,
-			value: result,
-		});
-		this.emitTelemetry(KeyvEvents.STAT_DELETE, key as string);
-
+		const { result } = await this.deleteKey(key);
 		return result;
 	}
 
@@ -930,31 +1246,7 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	public async deleteMany(keys: string[]): Promise<boolean[]> {
 		/* v8 ignore next -- @preserve */
 		keys = this._sanitize.enabled ? this._sanitize.cleanKeys(keys) : keys;
-		return this.skipEmptyKeys(keys, false, async (keys) => {
-			await this.hookWithDeprecated(KeyvHooks.BEFORE_DELETE_MANY, { keys });
-			// Legacy: keep firing BEFORE_DELETE for backward compat
-			await this.hookWithDeprecated(KeyvHooks.BEFORE_DELETE, { key: keys });
-
-			let results: boolean[];
-
-			try {
-				results = await this._store.deleteMany(keys);
-				this.emitTelemetry(KeyvEvents.STAT_DELETE, keys);
-			} catch (error) {
-				this.emit(KeyvEvents.ERROR, error);
-				this.emitTelemetry(KeyvEvents.STAT_ERROR, keys);
-				results = keys.map(() => false);
-			}
-
-			await this.hookWithDeprecated(KeyvHooks.AFTER_DELETE_MANY, { keys, values: results });
-			// Legacy: keep firing AFTER_DELETE for backward compat
-			await this.hookWithDeprecated(KeyvHooks.AFTER_DELETE, {
-				key: keys,
-				value: results,
-			});
-
-			return results;
-		});
+		return this.skipEmptyKeys(keys, false, async (keys) => (await this.deleteKeys(keys)).results);
 	}
 
 	/**
@@ -1227,6 +1519,109 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 		await deleteExpiredKeys(keyArray, results, this);
 
 		return results;
+	}
+
+	/**
+	 * Deletes the keys of a write that is already expired, with the delete hooks and telemetry.
+	 *
+	 * Some adapters do not reject when a delete fails: they emit `error` and resolve to `false`,
+	 * which is also the result for a key that does not exist. An `error` event has no link to an
+	 * operation, thus it can also come from a different call. When the store emits `error` during
+	 * the delete, Keyv asks the store which keys it still holds.
+	 * @param {string[]} keys the keys to delete. They must be sanitized and must not be empty.
+	 * @param {boolean} many `true` to delete with {@link deleteKeys}, `false` to delete the one
+	 * key with {@link deleteKey}
+	 * @returns {Promise<string[]>} the keys that Keyv did not delete
+	 */
+	private async deleteExpired(keys: string[], many: boolean): Promise<string[]> {
+		let storeErrors = this._storeErrors;
+		const { failed } = many ? await this.deleteKeys(keys) : await this.deleteKey(keys[0]);
+		if (failed) {
+			return keys;
+		}
+
+		if (this._storeErrors === storeErrors) {
+			return [];
+		}
+
+		storeErrors = this._storeErrors;
+		try {
+			const held = await this._store.hasMany(keys);
+			// A second `error` means that the answer of the store is not reliable.
+			if (this._storeErrors === storeErrors) {
+				return keys.filter((_key, index) => held[index]);
+			}
+		} catch (error) {
+			this.emit(KeyvEvents.ERROR, error);
+		}
+
+		return keys;
+	}
+
+	/**
+	 * Deletes one key from the store. Fires the delete hooks and the telemetry events.
+	 * The key must be sanitized and must not be empty.
+	 * @param {string} key the key to delete
+	 * @returns `result` is `true` if the key held a value that had not expired. `failed` is `true`
+	 * if the store rejected, which `result` does not show.
+	 */
+	private async deleteKey(key: string): Promise<{ result: boolean; failed: boolean }> {
+		await this.hookWithDeprecated(KeyvHooks.BEFORE_DELETE, { key });
+
+		let result = true;
+		let failed = false;
+
+		try {
+			result = await this._store.delete(key);
+		} catch (error) {
+			result = false;
+			failed = true;
+			this.emit(KeyvEvents.ERROR, error);
+			this.emitTelemetry(KeyvEvents.STAT_ERROR, key);
+		}
+
+		await this.hookWithDeprecated(KeyvHooks.AFTER_DELETE, {
+			key,
+			value: result,
+		});
+		this.emitTelemetry(KeyvEvents.STAT_DELETE, key);
+
+		return { result, failed };
+	}
+
+	/**
+	 * Deletes many keys from the store. Fires the delete hooks and the telemetry events.
+	 * The keys must be sanitized and must not be empty.
+	 * @param {string[]} keys the keys to delete
+	 * @returns `results` has one boolean for each key, `true` if the key held a value that had
+	 * not expired. `failed` is `true` if the store rejected, which `results` does not show.
+	 */
+	private async deleteKeys(keys: string[]): Promise<{ results: boolean[]; failed: boolean }> {
+		await this.hookWithDeprecated(KeyvHooks.BEFORE_DELETE_MANY, { keys });
+		// Legacy: keep firing BEFORE_DELETE for backward compat
+		await this.hookWithDeprecated(KeyvHooks.BEFORE_DELETE, { key: keys });
+
+		let results: boolean[];
+		let failed = false;
+
+		try {
+			results = await this._store.deleteMany(keys);
+			this.emitTelemetry(KeyvEvents.STAT_DELETE, keys);
+		} catch (error) {
+			failed = true;
+			this.emit(KeyvEvents.ERROR, error);
+			this.emitTelemetry(KeyvEvents.STAT_ERROR, keys);
+			results = keys.map(() => false);
+		}
+
+		await this.hookWithDeprecated(KeyvHooks.AFTER_DELETE_MANY, { keys, values: results });
+		// Legacy: keep firing AFTER_DELETE for backward compat
+		await this.hookWithDeprecated(KeyvHooks.AFTER_DELETE, {
+			key: keys,
+			value: results,
+		});
+
+		return { results, failed };
 	}
 
 	/**
