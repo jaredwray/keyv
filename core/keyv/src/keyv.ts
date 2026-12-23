@@ -398,6 +398,10 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	 * Sets the storage adapter by resolving it via {@link resolveStore}, then wires up
 	 * error forwarding and namespace propagation. Keyv's namespace, when set, is applied to the
 	 * adapter. Without one, the adapter keeps the namespace it was configured with.
+	 *
+	 * Keyv does not forward errors from the replaced adapter and does not disconnect it. Before you
+	 * replace an adapter, let its pending operations finish and attach your own `error` listener to
+	 * it. Disconnect it after the replacement.
 	 * @param {KeyvStorageAdapter | Map<any, any> | any} store The storage adapter to set.
 	 */
 	public setStore(store: KeyvStorageAdapter | KeyvMapAny): void {
@@ -1528,15 +1532,20 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	 * which is also the result for a key that does not exist. An `error` event has no link to an
 	 * operation, thus it can also come from a different call. When the store emits `error` during
 	 * the delete, Keyv asks the store which keys it still holds.
+	 *
+	 * Keyv does not receive the errors of a replaced store. When the store is replaced during the
+	 * delete, Keyv cannot confirm the result and reports each key as not deleted.
 	 * @param {string[]} keys the keys to delete. They must be sanitized and must not be empty.
 	 * @param {boolean} many `true` to delete with {@link deleteKeys}, `false` to delete the one
 	 * key with {@link deleteKey}
 	 * @returns {Promise<string[]>} the keys that Keyv did not delete
 	 */
 	private async deleteExpired(keys: string[], many: boolean): Promise<string[]> {
+		// Each replacement of the store sets a new listener, also when the same store is set again later.
+		const storeListener = this._onStoreError;
 		let storeErrors = this._storeErrors;
 		const { failed } = many ? await this.deleteKeys(keys) : await this.deleteKey(keys[0]);
-		if (failed) {
+		if (failed || this._onStoreError !== storeListener) {
 			return keys;
 		}
 
@@ -1548,7 +1557,7 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 		try {
 			const held = await this._store.hasMany(keys);
 			// A second `error` means that the answer of the store is not reliable.
-			if (this._storeErrors === storeErrors) {
+			if (this._onStoreError === storeListener && this._storeErrors === storeErrors) {
 				return keys.filter((_key, index) => held[index]);
 			}
 		} catch (error) {

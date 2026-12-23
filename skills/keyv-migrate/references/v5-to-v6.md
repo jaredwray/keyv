@@ -62,6 +62,8 @@ The `throwOnErrors` and `emitErrors` options are gone, and no v6 option makes ca
 
 Methods that rejected in v5 (`getRaw`, `disconnect`, `iterator`, and `has`, `hasMany`, `getMany`, `getManyRaw` on adapters that had their own) now return fallback values when a listener is attached.
 
+If the app replaces `keyv.store` at run time, Keyv stops forwarding `error` events from the previous store. v5 continued to forward them. Before the replacement, let the pending operations finish and attach an `error` listener to the previous store. After the replacement, disconnect the previous store.
+
 ## Hooks
 
 Keyv extends Hookified. `keyv.hooks` is a `Map`.

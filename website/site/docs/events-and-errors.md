@@ -74,6 +74,8 @@ The same check runs inside `setMany`. Prefer strings, numbers, or objects as val
 
 When you assign a store, Keyv subscribes to the adapter's `'error'` event and re-emits it on the Keyv instance. Connection failures from Redis, Postgres, and others surface as `keyv.on('error', ...)`. An adapter can emit these outside any Keyv call, for example when a Redis connection drops. With no listener attached, such an error is thrown with no call to catch it, which can crash the process, so attach a listener whenever your adapter connects to a server.
 
+When you replace the store, Keyv stops forwarding `'error'` events from the previous store. Attach your own `'error'` listener to the previous store before you replace it. See [`.store`](/docs/properties/#store) for the full procedure.
+
 If the provided store is not a Map-like, async Map, or storage adapter, Keyv emits:
 
 ```

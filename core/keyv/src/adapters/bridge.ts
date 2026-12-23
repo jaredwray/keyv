@@ -119,7 +119,8 @@ export class KeyvBridgeAdapter extends Hookified implements KeyvStorageAdapter {
 	 * @param options - Configuration options for the adapter
 	 */
 	constructor(store: KeyvBridgeStore, options?: KeyvBridgeAdapterOptions) {
-		super({ throwOnHookError: false });
+		// Keyv removes its `error` listener when it replaces this adapter. A later error must not throw.
+		super({ throwOnHookError: false, throwOnEmptyListeners: false });
 		this._store = store;
 
 		// Detect optional methods at construction time

@@ -483,6 +483,58 @@ describe("setMany", () => {
 		},
 	);
 
+	test.each([
+		{
+			name: "during the delete",
+			fail: (keyv: Keyv, adapter: KeyvMemoryAdapter) => {
+				keyv.store = new Map();
+				adapter.emit("error", new Error("store delete error"));
+			},
+		},
+		{
+			name: "and set again during the delete",
+			fail: (keyv: Keyv, adapter: KeyvMemoryAdapter) => {
+				keyv.store = new Map();
+				adapter.emit("error", new Error("store delete error"));
+				keyv.store = adapter;
+			},
+		},
+		{
+			name: "during store.hasMany",
+			fail: (keyv: Keyv, adapter: KeyvMemoryAdapter) => {
+				adapter.hasMany = async (keys: string[]) => {
+					keyv.store = new Map();
+					adapter.emit("error", new Error("store hasMany error"));
+					return keys.map(() => false);
+				};
+				adapter.emit("error", new Error("store delete error"));
+			},
+		},
+	])(
+		"a ttl of 0 returns false if the delete fails and the store is replaced $name",
+		async ({ fail }) => {
+			const createFailingKeyv = () => {
+				const adapter = new KeyvMemoryAdapter(new Map());
+				const keyv = new Keyv({ store: adapter });
+				keyv.on("error", () => {});
+				adapter.delete = async () => {
+					fail(keyv, adapter);
+					return false;
+				};
+				adapter.deleteMany = async (keys: string[]) => {
+					fail(keyv, adapter);
+					return keys.map(() => false);
+				};
+				return keyv;
+			};
+
+			expect(await createFailingKeyv().set("a", "new", 0)).toBe(false);
+			expect(await createFailingKeyv().setMany([{ key: "a", value: "new", ttl: 0 }])).toEqual([
+				false,
+			]);
+		},
+	);
+
 	test("a ttl of 0 returns true if the store emits an error from a different operation and deletes the key", async () => {
 		const adapter = new KeyvMemoryAdapter(new Map());
 		const keyv = new Keyv({ store: adapter });
