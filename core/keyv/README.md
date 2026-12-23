@@ -1108,6 +1108,20 @@ keyv.store = new KeyvSqlite('sqlite://path/to/database.sqlite');
 console.log(keyv.store instanceof KeyvSqlite); // true
 ```
 
+When you replace the store, Keyv stops forwarding `error` events from the previous store. Keyv does not disconnect the previous store. Do these steps to replace a store safely:
+
+1. Let the pending operations finish. If an operation fails after the replacement, Keyv can return a fallback value without an `error` event.
+2. Attach your own `error` listener to the previous store. A custom adapter can throw when it emits `error` and has no listener.
+3. Set the new store.
+4. Disconnect the previous store if you do not use it again.
+
+```js
+const previousStore = keyv.store;
+previousStore.on('error', (error) => console.error('Previous store error', error));
+keyv.store = new Map();
+await previousStore.disconnect?.();
+```
+
 ## .serialization
 
 Type: `KeyvSerializationAdapter | false | undefined`<br />

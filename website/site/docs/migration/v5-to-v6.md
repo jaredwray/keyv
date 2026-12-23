@@ -381,6 +381,8 @@ With `throwOnErrors: true`, `get` and the calls that emitted `error` rejected in
 
 - **`@keyv/redis` keeps its own `throwOnErrors` and `throwOnConnectError` options.** They are adapter options, as in `new KeyvRedis(uri, { throwOnConnectError: true })`, and are unrelated to the removed Keyv option. Keep them if you rely on them. When the adapter rejects because of one of them, it no longer also emits `error`.
 
+- **If you replace `keyv.store` at run time**, Keyv stops forwarding `error` events from the previous store. v5 continued to forward them. Before you replace the store, let the pending operations finish and attach your own `error` listener to the previous store. After the replacement, disconnect the previous store. See [`.store`](/docs/properties/#store).
+
 See [Events and Errors](/docs/events-and-errors/) for the fallback value each method returns.
 
 ---

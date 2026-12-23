@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { faker } from "@faker-js/faker";
 import { describe, expect, test, vi } from "vitest";
 import { KeyvBridgeAdapter, type KeyvBridgeStore } from "../../src/adapters/bridge.js";
@@ -631,6 +632,46 @@ describe("KeyvBridgeAdapter - Error Event Forwarding", () => {
 		// Store without on method should not throw
 		expect(() => new KeyvBridgeAdapter(createMinimalStore())).not.toThrow();
 	});
+
+	test("forwards wrapped store errors to a listener added with prependListener", () => {
+		const store = Object.assign(new EventEmitter(), createMinimalStore());
+		const bridge = new KeyvBridgeAdapter(store);
+		const onError = vi.fn();
+		bridge.prependListener("other", vi.fn());
+		expect(store.listenerCount(KeyvEvents.ERROR)).toBe(0);
+
+		bridge.prependListener(KeyvEvents.ERROR, onError);
+		const error = new Error("store failure");
+		store.emit(KeyvEvents.ERROR, error);
+		expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+	});
+
+	test("removes a listener added with prependListener when the store registration fails", () => {
+		const store = {
+			...createMinimalStore(),
+			on: () => {
+				throw new Error("registration failed");
+			},
+		};
+		const bridge = new KeyvBridgeAdapter(store);
+		expect(() => bridge.prependListener(KeyvEvents.ERROR, vi.fn())).toThrow("registration failed");
+		expect(bridge.listenerCount(KeyvEvents.ERROR)).toBe(0);
+	});
+
+	test.each([
+		{ name: "all events", event: undefined, remaining: 0 },
+		{ name: "the error event", event: KeyvEvents.ERROR, remaining: 0 },
+		{ name: "a different event", event: "other", remaining: 1 },
+	])(
+		"removeAllListeners for $name leaves $remaining listeners on the wrapped store",
+		({ event, remaining }) => {
+			const store = Object.assign(new EventEmitter(), createMinimalStore());
+			const bridge = new KeyvBridgeAdapter(store);
+			bridge.on(KeyvEvents.ERROR, vi.fn());
+			bridge.removeAllListeners(event);
+			expect(store.listenerCount(KeyvEvents.ERROR)).toBe(remaining);
+		},
+	);
 });
 
 describe("KeyvBridgeAdapter - v5 Adapter Compatibility", () => {
