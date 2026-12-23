@@ -875,6 +875,148 @@ describe("store", () => {
 			expect(storeBSync.listenerCount(KeyvEvents.ERROR)).toBe(0);
 			expect(storeCFinal.listenerCount(KeyvEvents.ERROR)).toBe(1);
 		});
+
+		// A v6 store with hooks that run at the end of `on()` and of the `namespace` setter.
+		const createHookedStore = (hasListenersMethod: boolean) => {
+			const errorListeners: Array<(error: unknown) => void> = [];
+			const hooks: { on?: () => void; namespace?: () => void } = {};
+			let namespace: string | undefined;
+			const store = {
+				capabilities: { expires: true },
+				get namespace() {
+					return namespace;
+				},
+				set namespace(value: string | undefined) {
+					namespace = value;
+					hooks.namespace?.();
+				},
+				get: async () => undefined,
+				set: async () => true,
+				setMany: async () => [],
+				delete: async () => false,
+				deleteMany: async () => [],
+				clear: async () => {},
+				has: async () => false,
+				hasMany: async () => [],
+				getMany: async () => [],
+				on: (_event: string, listener: (error: unknown) => void) => {
+					errorListeners.push(listener);
+					hooks.on?.();
+				},
+				removeListener: (_event: string, listener: (error: unknown) => void) => {
+					const index = errorListeners.indexOf(listener);
+					if (index !== -1) {
+						errorListeners.splice(index, 1);
+					}
+				},
+				listeners: hasListenersMethod ? () => [...errorListeners] : undefined,
+			} as unknown as KeyvStorageAdapter;
+			const emitError = (error: Error) => {
+				for (const listener of [...errorListeners]) {
+					listener(error);
+				}
+			};
+			return { store, hooks, errorListeners, emitError };
+		};
+
+		const targets = [
+			{ target: "a new store", same: false, hasListenersMethod: true },
+			{ target: "the same store", same: true, hasListenersMethod: true },
+			{ target: "the same store without listeners()", same: true, hasListenersMethod: false },
+		];
+		test.each(
+			targets.flatMap((target) =>
+				(["on", "namespace"] as const).flatMap((hook) => [
+					{ ...target, hook, throws: false, result: "returns" },
+					{ ...target, hook, throws: true, result: "throws" },
+				]),
+			),
+		)(
+			"keeps the store that the $hook hook of $target sets before it $result",
+			({ same, hasListenersMethod, hook, throws }) => {
+				const previous = createHookedStore(hasListenersMethod);
+				const target = same ? previous : createHookedStore(hasListenersMethod);
+				const final = new KeyvMemoryAdapter(new Map());
+				const keyv = new Keyv({ store: previous.store, namespace: "app" });
+				const errors: Error[] = [];
+				keyv.on(KeyvEvents.ERROR, (error: Error) => {
+					errors.push(error);
+				});
+				if (same && hasListenersMethod) {
+					// Keyv registers again only when the store lost the listener.
+					previous.errorListeners.length = 0;
+				}
+
+				target.hooks[hook] = () => {
+					keyv.setStore(final);
+					if (throws) {
+						throw new Error("replacement failed");
+					}
+				};
+
+				const replace = () => keyv.setStore(target.store);
+				if (throws) {
+					expect(replace).toThrow("replacement failed");
+				} else {
+					replace();
+				}
+
+				expect(keyv.store).toBe(final);
+				expect(previous.errorListeners).toEqual([]);
+				expect(target.errorListeners).toEqual([]);
+				const finalError = new Error("final store failure");
+				final.emit(KeyvEvents.ERROR, finalError);
+				expect(errors).toEqual([finalError]);
+			},
+		);
+
+		test("removes the reattached listener when on() throws for the same store", () => {
+			const { store, hooks, errorListeners } = createHookedStore(true);
+			const keyv = new Keyv({ store });
+			errorListeners.length = 0;
+			hooks.on = () => {
+				throw new Error("reattach failed");
+			};
+			expect(() => keyv.setStore(store)).toThrow("reattach failed");
+			expect(errorListeners).toEqual([]);
+		});
+
+		test.each([
+			{ name: "is set again", fails: false },
+			{ name: "rejects the namespace when it is set again", fails: true },
+		])("forwards each error once when a store without listeners() $name", ({ fails }) => {
+			const { store, hooks, errorListeners, emitError } = createHookedStore(false);
+			const keyv = new Keyv({ store, namespace: "app" });
+			const errors: Error[] = [];
+			keyv.on(KeyvEvents.ERROR, (error: Error) => {
+				errors.push(error);
+			});
+			if (fails) {
+				hooks.namespace = () => {
+					throw new Error("namespace rejected");
+				};
+				expect(() => keyv.setStore(store)).toThrow("namespace rejected");
+			} else {
+				keyv.setStore(store);
+			}
+
+			expect(errorListeners).toHaveLength(1);
+			const storeError = new Error("store failure");
+			emitError(storeError);
+			expect(errors).toEqual([storeError]);
+		});
+
+		test("ignores errors from a replaced store that cannot remove listeners", () => {
+			const { store, errorListeners, emitError } = createHookedStore(true);
+			Object.assign(store, { removeListener: undefined });
+			const keyv = new Keyv({ store });
+			const onError = vi.fn();
+			keyv.on(KeyvEvents.ERROR, onError);
+			keyv.setStore(new Map());
+			expect(errorListeners).toHaveLength(1);
+			emitError(new Error("replaced store failure"));
+			expect(onError).not.toHaveBeenCalled();
+		});
 	});
 
 	test.each([
