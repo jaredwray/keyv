@@ -185,7 +185,8 @@ export class KeyvMemoryAdapter extends Hookified implements KeyvStorageAdapter {
 	 * @param options - Configuration options for the store
 	 */
 	constructor(store: KeyvMapType, options?: KeyvMemoryAdapterOptions) {
-		super({ throwOnHookError: false });
+		// Keyv removes its `error` listener when it replaces this adapter. A later error must not throw.
+		super({ throwOnHookError: false, throwOnEmptyListeners: false });
 		this._store = store;
 		this._capabilities = detectKeyvStorage(store);
 
@@ -564,8 +565,8 @@ export class KeyvMemoryAdapter extends Hookified implements KeyvStorageAdapter {
 				try {
 					this.sweepNextShard();
 				} catch (error) {
-					// A background sweep must not crash the process. Hookified throws when `error` has
-					// no listener, both here and on a Keyv instance that re-emits this adapter's errors.
+					// A background sweep must not crash the process. A Keyv instance that re-emits this
+					// adapter's errors throws when it has no `error` listener.
 					try {
 						this.emit(KeyvEvents.ERROR, error);
 					} catch {

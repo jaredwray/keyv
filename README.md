@@ -56,7 +56,7 @@ compression/      Compression adapters
   compress-lz4/
 storage/          Storage adapters
   redis/  postgres/  mysql/  mongo/  sqlite/
-  memcache/  etcd/  valkey/  valkey-glide/  dynamo/  cloudflare-kv/  fs/
+  memcache/  etcd/  valkey/  valkey-glide/  dynamo/  cloudflare-kv/  fs/  upstash/
   object-storage/
 website/          Documentation website (keyv.org)
 ```
@@ -79,6 +79,7 @@ website/          Documentation website (keyv.org)
 * [postgres](https://github.com/jaredwray/keyv/tree/main/storage/postgres) - PostgreSQL storage adapter
 * [redis](https://github.com/jaredwray/keyv/tree/main/storage/redis) - Redis storage adapter
 * [sqlite](https://github.com/jaredwray/keyv/tree/main/storage/sqlite) - SQLite storage adapter
+* [upstash](https://github.com/jaredwray/keyv/tree/main/storage/upstash) - [Upstash Redis](https://upstash.com/docs/redis/overall/getstarted) storage adapter over HTTP, for serverless and edge runtimes
 * [valkey](https://github.com/jaredwray/keyv/tree/main/storage/valkey) - Valkey (Open Source Redis) storage adapter
 * [valkey-glide](https://github.com/jaredwray/keyv/tree/main/storage/valkey-glide) - Valkey GLIDE storage adapter
 
@@ -103,14 +104,18 @@ View the complete list of third-party storage adapters and learn how to build yo
 
 # Contributing
 
-We welcome contributions! Here are some ways to get involved:
+[Open an issue](https://github.com/jaredwray/keyv/issues/new/choose) to report a bug, request a feature, or suggest a documentation change.
+For bugs, include the package version, a small example, and the expected and actual results.
 
-* **Pull Requests** - Fork the repo, make your changes, run `pnpm test`, and open a PR. See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed instructions.
-* **Issues** - Report bugs or request features by [opening an issue](https://github.com/jaredwray/keyv/issues). For bugs, include replication steps and error messages.
-* **Questions** - Create an issue with the label "question" and include relevant context.
-* **Storage Adapter Requests** - Create an issue with the label "storage adapter." Requests are given 30-60 days for community interest before being triaged.
-* **Security** - See our [security policy](https://github.com/jaredwray/keyv/blob/main/SECURITY.md) for reporting vulnerabilities.
-* **Code of Conduct** - Please review our [Code of Conduct](CODE_OF_CONDUCT.md).
+For questions, include the relevant code and context. We use the `question` label for these issues.
+For a new storage adapter, describe the backend and your use case.
+We use the `storage adapter` label and allow 30–60 days for community feedback before triage.
+
+Only maintainers and trusted collaborators can open pull requests.
+[Read why Jared changed how he accepts open source contributions](https://jaredwray.com/blog/open-source-contributions).
+
+See the [contribution guide](https://github.com/jaredwray/keyv/blob/main/CONTRIBUTING.md) and [Code of Conduct](https://github.com/jaredwray/keyv/blob/main/CODE_OF_CONDUCT.md).
+To report a vulnerability in private, follow the [security policy](https://github.com/jaredwray/keyv/blob/main/SECURITY.md).
 
 # Keyv v5 to v6
 

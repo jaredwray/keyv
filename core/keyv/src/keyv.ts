@@ -137,6 +137,45 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	 */
 	private _checkExpired = true;
 
+	private _onStoreError: (error: KeyvAny) => void = this.createStoreErrorListener();
+
+	private _pendingSharedStoreError?: {
+		previousListener: (error: KeyvAny) => void;
+		nextListener: (error: KeyvAny) => void;
+		suppressedErrors: unknown[];
+	};
+
+	private createStoreErrorListener(): (error: KeyvAny) => void {
+		const listener = (error: KeyvAny): void => {
+			const pending = this._pendingSharedStoreError;
+			if (pending && this._onStoreError === pending.nextListener) {
+				if (listener === pending.previousListener) {
+					pending.suppressedErrors.push(error);
+					this._storeErrors++;
+					this.emit(KeyvEvents.ERROR, error);
+					return;
+				}
+
+				if (
+					listener === pending.nextListener &&
+					pending.suppressedErrors.length > 0 &&
+					Object.is(pending.suppressedErrors.at(-1), error)
+				) {
+					pending.suppressedErrors.pop();
+					return;
+				}
+			}
+
+			if (this._onStoreError !== listener) {
+				return;
+			}
+
+			this._storeErrors++;
+			this.emit(KeyvEvents.ERROR, error);
+		};
+		return listener;
+	}
+
 	/**
 	 * The number of `error` events that the storage adapter emitted. Some adapters do not reject
 	 * when an operation fails: they emit `error` and resolve. Keyv compares this count before and
@@ -359,21 +398,265 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	 * Sets the storage adapter by resolving it via {@link resolveStore}, then wires up
 	 * error forwarding and namespace propagation. Keyv's namespace, when set, is applied to the
 	 * adapter. Without one, the adapter keeps the namespace it was configured with.
+	 *
+	 * Keyv does not forward errors from the replaced adapter and does not disconnect it. Before you
+	 * replace an adapter, let its pending operations finish and attach your own `error` listener to
+	 * it. Disconnect it after the replacement.
 	 * @param {KeyvStorageAdapter | Map<any, any> | any} store The storage adapter to set.
 	 */
 	public setStore(store: KeyvStorageAdapter | KeyvMapAny): void {
-		this._store = this.resolveStore(store);
-		if (typeof this._store.on === "function") {
-			this._store.on(KeyvEvents.ERROR, (error: KeyvAny) => {
-				this._storeErrors++;
-				this.emit(KeyvEvents.ERROR, error);
-			});
+		const nextStore = this.resolveStore(store);
+		const previousStore = this._store;
+		if (previousStore === nextStore) {
+			let attachedSameStore = false;
+			let swappedPreviousListener: ((error: KeyvAny) => void) | undefined;
+			let swappedNextListener: ((error: KeyvAny) => void) | undefined;
+			const expectedListenerBefore = this._onStoreError;
+			const detach = nextStore.off ?? nextStore.removeListener;
+
+			if (typeof nextStore.on === "function") {
+				const listenersFn = (nextStore as { listeners?: (event: string) => unknown[] }).listeners;
+				if (typeof listenersFn === "function") {
+					if (!listenersFn.call(nextStore, KeyvEvents.ERROR).includes(this._onStoreError)) {
+						try {
+							nextStore.on(KeyvEvents.ERROR, this._onStoreError);
+							attachedSameStore = true;
+						} catch (error) {
+							if (this._onStoreError === expectedListenerBefore && typeof detach === "function") {
+								try {
+									detach.call(nextStore, KeyvEvents.ERROR, this._onStoreError);
+								} catch {
+									// Preserve the original registration error.
+								}
+							}
+
+							throw error;
+						}
+
+						if (this._onStoreError !== expectedListenerBefore) {
+							if (typeof detach === "function") {
+								detach.call(nextStore, KeyvEvents.ERROR, expectedListenerBefore);
+							}
+
+							return;
+						}
+					}
+				} else if (typeof detach === "function") {
+					swappedPreviousListener = this._onStoreError;
+					swappedNextListener = this.createStoreErrorListener();
+					this._onStoreError = swappedNextListener;
+					try {
+						nextStore.on(KeyvEvents.ERROR, swappedNextListener);
+					} catch (error) {
+						if (this._onStoreError === swappedNextListener) {
+							this._onStoreError = swappedPreviousListener;
+						}
+
+						try {
+							detach.call(nextStore, KeyvEvents.ERROR, swappedNextListener);
+						} catch {
+							// Preserve the original registration error.
+						}
+
+						if (this._onStoreError !== swappedPreviousListener) {
+							try {
+								detach.call(nextStore, KeyvEvents.ERROR, swappedPreviousListener);
+							} catch {
+								// Preserve the original registration error.
+							}
+						}
+
+						throw error;
+					}
+
+					if (this._onStoreError !== swappedNextListener) {
+						detach.call(nextStore, KeyvEvents.ERROR, swappedNextListener);
+						detach.call(nextStore, KeyvEvents.ERROR, swappedPreviousListener);
+						return;
+					}
+				}
+			}
+
+			const activeListener = swappedNextListener ?? expectedListenerBefore;
+			try {
+				if (this._namespace !== undefined) {
+					this._store.namespace = this._namespace;
+				} else {
+					this.sanitizeStoreNamespace();
+				}
+			} catch (error) {
+				if (swappedPreviousListener && swappedNextListener && typeof detach === "function") {
+					if (this._onStoreError === swappedNextListener) {
+						this._onStoreError = swappedPreviousListener;
+					}
+
+					try {
+						detach.call(nextStore, KeyvEvents.ERROR, swappedNextListener);
+					} catch {
+						// Preserve the original namespace error.
+					}
+
+					if (this._onStoreError !== swappedPreviousListener) {
+						try {
+							detach.call(nextStore, KeyvEvents.ERROR, swappedPreviousListener);
+						} catch {
+							// Preserve the original namespace error.
+						}
+					}
+				} else if (attachedSameStore && typeof detach === "function") {
+					try {
+						detach.call(nextStore, KeyvEvents.ERROR, expectedListenerBefore);
+					} catch {
+						// Preserve the original namespace error.
+					}
+				}
+
+				throw error;
+			}
+
+			if (this._onStoreError !== activeListener) {
+				if (typeof detach === "function") {
+					detach.call(nextStore, KeyvEvents.ERROR, activeListener);
+					if (swappedPreviousListener) {
+						detach.call(nextStore, KeyvEvents.ERROR, swappedPreviousListener);
+					}
+				}
+
+				return;
+			}
+
+			if (swappedPreviousListener && typeof detach === "function") {
+				detach.call(nextStore, KeyvEvents.ERROR, swappedPreviousListener);
+			}
+
+			return;
 		}
 
-		if (this._namespace !== undefined) {
-			this._store.namespace = this._namespace;
-		} else {
-			this.sanitizeStoreNamespace();
+		const previousListener = this._onStoreError;
+		const nextListener = this.createStoreErrorListener();
+		const rollbackNext = nextStore.off ?? nextStore.removeListener;
+		const detachPrevious = previousStore?.off ?? previousStore?.removeListener;
+		let attachedNext = false;
+
+		let previousWrapped: unknown;
+		let nextWrapped: unknown;
+		try {
+			previousWrapped = (previousStore as { store?: unknown } | undefined)?.store;
+			nextWrapped = (nextStore as { store?: unknown }).store;
+		} catch {
+			previousWrapped = undefined;
+			nextWrapped = undefined;
+		}
+
+		this._store = nextStore;
+		this._onStoreError = nextListener;
+
+		if (typeof nextStore.on === "function") {
+			const previousPending = this._pendingSharedStoreError;
+			const sharedPending =
+				previousWrapped !== undefined && previousWrapped === nextWrapped
+					? {
+							previousListener,
+							nextListener,
+							suppressedErrors: [] as unknown[],
+						}
+					: undefined;
+			if (sharedPending) {
+				this._pendingSharedStoreError = sharedPending;
+			}
+
+			try {
+				nextStore.on(KeyvEvents.ERROR, nextListener);
+				attachedNext = true;
+			} catch (error) {
+				const stillCurrent = this._onStoreError === nextListener;
+				if (stillCurrent) {
+					this._store = previousStore;
+					this._onStoreError = previousListener;
+				}
+
+				if (typeof rollbackNext === "function") {
+					try {
+						rollbackNext.call(nextStore, KeyvEvents.ERROR, nextListener);
+					} catch {
+						// Preserve the original registration error.
+					}
+				}
+
+				if (!stillCurrent && previousStore && typeof detachPrevious === "function") {
+					try {
+						detachPrevious.call(previousStore, KeyvEvents.ERROR, previousListener);
+					} catch {
+						// Preserve the original registration error.
+					}
+				}
+
+				throw error;
+			} finally {
+				if (sharedPending && this._pendingSharedStoreError === sharedPending) {
+					this._pendingSharedStoreError = previousPending;
+				}
+			}
+
+			if (this._onStoreError !== nextListener) {
+				if (typeof rollbackNext === "function") {
+					rollbackNext.call(nextStore, KeyvEvents.ERROR, nextListener);
+				}
+
+				if (previousStore && typeof detachPrevious === "function") {
+					detachPrevious.call(previousStore, KeyvEvents.ERROR, previousListener);
+				}
+
+				return;
+			}
+		}
+
+		try {
+			if (this._namespace !== undefined) {
+				this._store.namespace = this._namespace;
+			} else {
+				this.sanitizeStoreNamespace();
+			}
+		} catch (error) {
+			const stillCurrent = this._onStoreError === nextListener;
+			if (stillCurrent) {
+				this._store = previousStore;
+				this._onStoreError = previousListener;
+			}
+
+			if (attachedNext && typeof rollbackNext === "function") {
+				try {
+					rollbackNext.call(nextStore, KeyvEvents.ERROR, nextListener);
+				} catch {
+					// Preserve the original namespace error.
+				}
+			}
+
+			if (!stillCurrent && previousStore && typeof detachPrevious === "function") {
+				try {
+					detachPrevious.call(previousStore, KeyvEvents.ERROR, previousListener);
+				} catch {
+					// Preserve the original namespace error.
+				}
+			}
+
+			throw error;
+		}
+
+		if (this._onStoreError !== nextListener) {
+			if (attachedNext && typeof rollbackNext === "function") {
+				rollbackNext.call(nextStore, KeyvEvents.ERROR, nextListener);
+			}
+
+			if (previousStore && typeof detachPrevious === "function") {
+				detachPrevious.call(previousStore, KeyvEvents.ERROR, previousListener);
+			}
+
+			return;
+		}
+
+		if (previousStore && typeof detachPrevious === "function") {
+			detachPrevious.call(previousStore, KeyvEvents.ERROR, previousListener);
 		}
 	}
 
@@ -1249,15 +1532,20 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 	 * which is also the result for a key that does not exist. An `error` event has no link to an
 	 * operation, thus it can also come from a different call. When the store emits `error` during
 	 * the delete, Keyv asks the store which keys it still holds.
+	 *
+	 * Keyv does not receive the errors of a replaced store. When the store is replaced during the
+	 * delete, Keyv cannot confirm the result and reports each key as not deleted.
 	 * @param {string[]} keys the keys to delete. They must be sanitized and must not be empty.
 	 * @param {boolean} many `true` to delete with {@link deleteKeys}, `false` to delete the one
 	 * key with {@link deleteKey}
 	 * @returns {Promise<string[]>} the keys that Keyv did not delete
 	 */
 	private async deleteExpired(keys: string[], many: boolean): Promise<string[]> {
+		// Each replacement of the store sets a new listener, also when the same store is set again later.
+		const storeListener = this._onStoreError;
 		let storeErrors = this._storeErrors;
 		const { failed } = many ? await this.deleteKeys(keys) : await this.deleteKey(keys[0]);
-		if (failed) {
+		if (failed || this._onStoreError !== storeListener) {
 			return keys;
 		}
 
@@ -1269,7 +1557,7 @@ export class Keyv<GenericValue = KeyvAny> extends Hookified {
 		try {
 			const held = await this._store.hasMany(keys);
 			// A second `error` means that the answer of the store is not reliable.
-			if (this._storeErrors === storeErrors) {
+			if (this._onStoreError === storeListener && this._storeErrors === storeErrors) {
 				return keys.filter((_key, index) => held[index]);
 			}
 		} catch (error) {

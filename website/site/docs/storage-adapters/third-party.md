@@ -28,7 +28,7 @@ Community adapters let you use backends beyond the [official list](/docs/storage
 | [keyv-mssql](https://github.com/pmorgan3/keyv-mssql) | Microsoft SQL Server adapter for Keyv |
 | [keyv-null](https://www.npmjs.com/package/keyv-null) | Null storage adapter for Keyv |
 | [keyv-s3fifo](https://github.com/BJS-kr/fast-s3-fifo-cache) | S3-FIFO storage adapter for Keyv |
-| [keyv-upstash](https://github.com/mahdavipanah/keyv-upstash) | Upstash Redis adapter for Keyv |
+| [keyv-upstash](https://github.com/mahdavipanah/keyv-upstash) | Upstash Redis adapter for Keyv; [@keyv/upstash](/docs/storage-adapters/upstash/) is the official Upstash Redis adapter |
 | [quick-lru](https://github.com/sindresorhus/quick-lru) | Simple "Least Recently Used" (LRU) cache |
 
 # How to Contribute
@@ -36,9 +36,10 @@ Community adapters let you use backends beyond the [official list](/docs/storage
 1. **Build your adapter** following `KeyvStorageAdapter` (below)
 2. **Test** with [@keyv/test-suite](/docs/test-suite/)
 3. **Publish** to npm with the `keyv` keyword
-4. **Open a PR** adding a row to this page (`website/site/docs/storage-adapters/third-party.md`)
+4. [Open an issue](https://github.com/jaredwray/keyv/issues/new/choose) to request a listing. Include the package name, a link, and a short description.
 
-PR title: `docs: add [your-adapter-name] to third-party storage adapters`. Add the row in alphabetical order.
+A maintainer can add the adapter to the table in alphabetical order.
+See the [contribution guide](https://github.com/jaredwray/keyv/blob/main/CONTRIBUTING.md) for details.
 
 # Building a Storage Adapter
 

@@ -1108,6 +1108,20 @@ keyv.store = new KeyvSqlite('sqlite://path/to/database.sqlite');
 console.log(keyv.store instanceof KeyvSqlite); // true
 ```
 
+When you replace the store, Keyv stops forwarding `error` events from the previous store. Keyv does not disconnect the previous store. Do these steps to replace a store safely:
+
+1. Let the pending operations finish. If an operation fails after the replacement, Keyv can return a fallback value without an `error` event.
+2. Attach your own `error` listener to the previous store. A custom adapter can throw when it emits `error` and has no listener.
+3. Set the new store.
+4. Disconnect the previous store if you do not use it again.
+
+```js
+const previousStore = keyv.store;
+previousStore.on('error', (error) => console.error('Previous store error', error));
+keyv.store = new Map();
+await previousStore.disconnect?.();
+```
+
 ## .serialization
 
 Type: `KeyvSerializationAdapter | false | undefined`<br />
@@ -1330,11 +1344,14 @@ We make a best effort to support [Bun](https://bun.sh/) as a runtime. Our defaul
 
 # How to Contribute
 
-We welcome contributions to Keyv! 🎉 Here are some guides to get you started with contributing:
+[Open an issue](https://github.com/jaredwray/keyv/issues/new/choose) to report a bug, request a feature, or suggest a correction.
+Include the package name, version, and a small example.
 
-* [Contributing](https://github.com/jaredwray/keyv/blob/main/CONTRIBUTING.md) - Learn about how to contribute to Keyv
-* [Code of Conduct](https://github.com/jaredwray/keyv/blob/main/CODE_OF_CONDUCT.md) - Learn about the Keyv Code of Conduct
-* [How to Contribute](https://github.com/jaredwray/keyv/blob/main/README.md) - How do develop in the Keyv mono repo! 
+Only maintainers and trusted collaborators can open pull requests.
+[Read why Jared changed how he accepts open source contributions](https://jaredwray.com/blog/open-source-contributions).
+
+See the [contribution guide](https://github.com/jaredwray/keyv/blob/main/CONTRIBUTING.md) and [Code of Conduct](https://github.com/jaredwray/keyv/blob/main/CODE_OF_CONDUCT.md).
+To report a vulnerability in private, follow the [security policy](https://github.com/jaredwray/keyv/blob/main/SECURITY.md).
 
 # License
 

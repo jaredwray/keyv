@@ -35,7 +35,7 @@ const keyv = new Keyv({ store: new Map() });
 await keyv.set("foo", "bar");
 ```
 
-Use [`@keyv/encrypt-web`](/docs/encryption/encrypt-web/) for `crypto.subtle`. Use [`@keyv/cloudflare-kv`](/docs/storage-adapters/cloudflare-kv/) inside Workers (`bind` mode) or from Node via the REST API.
+Use [`@keyv/encrypt-web`](/docs/encryption/encrypt-web/) for `crypto.subtle`. Use [`@keyv/cloudflare-kv`](/docs/storage-adapters/cloudflare-kv/) inside Workers (`bind` mode) or from Node via the REST API. Use [`@keyv/upstash`](/docs/storage-adapters/upstash/) for Upstash Redis in Workers and other edge runtimes: it sends each command over HTTP, with no TCP connection.
 
 Browser storage (localStorage, IndexedDB) is available through [community adapters](/docs/storage-adapters/third-party/) such as `keyv-browser`.
 
