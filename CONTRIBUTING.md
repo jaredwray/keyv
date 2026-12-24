@@ -1,30 +1,42 @@
 # Contributing
-When contributing to this repository, please first discuss the change you wish to make via issue, email, or any other method with the owners of this repository before making a change.
 
-Please note we have a [Code of Conduct](CODE_OF_CONDUCT.md), please follow it in all your interactions with the project.
+Thank you for your help with Keyv. A small example that shows the problem helps us test a fix.
 
-We release new versions of this project (maintenance/features) on a monthly cadence so please be aware that some items will not get released right away.
+Anyone can open an issue. Only maintainers and trusted collaborators can open pull requests.
+[Read why Jared changed how he accepts open source contributions](https://jaredwray.com/blog/open-source-contributions).
 
-# Pull Request Process
-You can contribute changes to this repo by opening a pull request:
+## How to Contribute
 
-1) After forking this repository to your Git account, make the proposed changes on your forked branch.
-2) Run tests and linting locally.
-	- [Install and run Docker](https://docs.docker.com/get-docker/) if you aren't already. NOTE: on docker set `enable host networking` to true as it is required for the Redis and Valkey cluster tests.
-	- Install `aws cli` as you will need it to run dynamodb tests.
-	- Install Node.js 22 or later (we test against Node 22, 24, and 26).
-	- Enable [Corepack](https://github.com/nodejs/corepack) with `corepack enable` so the pnpm version pinned in the `packageManager` field of `package.json` (pnpm 11) is used automatically, then run `pnpm install`. NOTE: on Node 25+ Corepack no longer ships with Node, so install it first with `npm install -g corepack`.
-	- Run `pnpm test:services:start`, allow for the services to come up.
-	- Run `pnpm test`.
-3) Commit your changes and push them to your forked repository.
-4) Navigate to the main `keyv` repository and select the *Pull Requests* tab.
-5) Click the *New pull request* button, then select the option "Compare across forks"
-6) Leave the base branch set to main. Set the compare branch to your forked branch, and open the pull request.
-7) Once your pull request is created, ensure that all checks have passed and that your branch has no conflicts with the base branch. If there are any issues, resolve these changes in your local repository, and then commit and push them to git.
-8) Similarly, respond to any reviewer comments or requests for changes by making edits to your local repository and pushing them to Git.
-9) Once the pull request has been reviewed, those with write access to the branch will be able to merge your changes into the `keyv` repository.
+Report suspected vulnerabilities privately. Follow the [security policy](SECURITY.md).
 
-If you need more information on the steps to create a pull request, you can find a detailed walkthrough in the [Github documentation](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/creating-a-pull-request-from-a-fork)
+For other topics, [search the issues](https://github.com/jaredwray/keyv/issues) first.
+If someone already reported the problem, add your details there.
+Otherwise, [open an issue](https://github.com/jaredwray/keyv/issues/new/choose).
+
+- **Report a bug.** Give the package and runtime versions. Include the smallest example or steps that reproduce the problem. Tell us what you expected and what happened. Include the adapter name and version. For a storage problem, include the backend and its version.
+- **Request a feature.** Describe your goal, what you tried, and where the current behavior falls short. Show the result you need.
+- **Improve the documentation.** Link to the page or section. Suggest a correction.
+- **Share a diagnosis.** Add a possible cause or a test that fails. You do not need to prepare a patch.
+- **Verify a fix.** Run the example again. Tell us which version you tested and what happened.
+
+Remove credentials and private data from all examples and logs.
+
+We credit contributors in issues, pull requests, and release notes. We usually release fixes and features once a month.
+
+## Pull Requests for Collaborators
+
+1. Create a branch for the change.
+2. [Install Docker](https://docs.docker.com/get-docker/). Start Docker. Enable `host networking` for the Redis and Valkey cluster tests.
+3. Install the AWS CLI for the DynamoDB tests.
+4. Use a Node.js version that meets the requirement in `package.json`. We test on Node.js 22, 24, and 26.
+5. On Node.js 25 or later, install [Corepack](https://github.com/nodejs/corepack) with `npm install -g corepack`.
+6. Run `corepack enable` to use the pnpm version that `packageManager` specifies in `package.json`.
+7. Run `pnpm install`.
+8. Run `pnpm test:services:start`. Wait for the services to start.
+9. Run `pnpm test`.
+10. For a bug fix, check that the test fails before the fix and passes afterward.
+11. Open a pull request. Link the relevant issue. Explain the change and how you verified it.
+12. Address review feedback. Resolve conflicts. Make sure all required checks pass before merge.
 
 # Updating Packages
 
@@ -106,4 +118,5 @@ The **Staged Packages** tab on npmjs.com does the same. A few rules:
 - A brand-new package cannot be staged, and trusted publishing cannot create it. Creating it on npm is the one exception to "never publish directly": a maintainer publishes its first version by hand with 2FA, then adds the stage-only trusted publisher for its line's workflow on npmjs.com; every later version goes through the workflow.
 
 # Code of Conduct
-Please refer to our [Code of Conduct](https://github.com/jaredwray/keyv/blob/main/CODE_OF_CONDUCT.md) readme for how to contribute to this open source project and work within the community. 
+
+Please follow our [Code of Conduct](CODE_OF_CONDUCT.md) in all project discussions.
