@@ -148,7 +148,8 @@ A string, `{ uri }`, or anything else Keyv can't use as a store also ends up in 
 
 ## Smaller changes
 
-- **TTL.** A TTL of zero or less means no TTL (v5: only `0`). Fractional TTLs are rounded up. `set(key, value, ttl)` and the `ttl` option are still relative milliseconds.
+- **TTL.** `set(key, value, ttl)` and the `ttl` option are still relative milliseconds. Fractional TTLs are rounded up.
+- **TTL of zero or less.** On `set` or in a `setMany` entry, it deletes the key and writes nothing. In v5, `0` meant no expiry. For no expiry, pass `undefined`, or pass `Infinity` to override a default `ttl`. Keyv 6.0.0 to 6.2.0 kept the entry with no expiry. On the `ttl` option, zero or less still means no default TTL.
 - **Empty keys.** `set('', v)` and `delete('')` return `false`; `get('')` returns `undefined`.
 - **Symbols.** `set(key, Symbol())` emits `error` (rejects with no listener, returns `false` with one).
 - **`has()`** reads and decodes the entry while `checkExpired` is on (the default), so it skips expired entries.

@@ -77,6 +77,21 @@ describe("Keyv Telemetry Events", () => {
 			expect(payload.key).toBe("key1");
 		});
 
+		test("should emit stat:delete and no stat:set on set() with a ttl of zero", async () => {
+			const keyv = new Keyv({ stats: true });
+			await keyv.set("key1", "value1");
+			const setListener = vi.fn();
+			const deleteListener = vi.fn();
+			keyv.on(KeyvEvents.STAT_SET, setListener);
+			keyv.on(KeyvEvents.STAT_DELETE, deleteListener);
+
+			await keyv.set("key1", "value2", 0);
+
+			expect(setListener).not.toHaveBeenCalled();
+			expect(deleteListener).toHaveBeenCalledOnce();
+			expect((deleteListener.mock.calls[0][0] as KeyvTelemetryEvent).key).toBe("key1");
+		});
+
 		test("should emit stat:hit on getRaw() cache hit", async () => {
 			const keyv = new Keyv({ stats: true });
 			const listener = vi.fn();
@@ -174,6 +189,24 @@ describe("Keyv Telemetry Events", () => {
 			expect(keys).toContain("a");
 			expect(keys).toContain("b");
 			expect(keys).toContain("c");
+		});
+
+		test("should emit stat:set for live keys and stat:delete for keys with a ttl of zero on setMany()", async () => {
+			const keyv = new Keyv({ stats: true });
+			const setListener = vi.fn();
+			const deleteListener = vi.fn();
+			keyv.on(KeyvEvents.STAT_SET, setListener);
+			keyv.on(KeyvEvents.STAT_DELETE, deleteListener);
+
+			await keyv.setMany([
+				{ key: "a", value: "1" },
+				{ key: "b", value: "2", ttl: 0 },
+			]);
+
+			const keysOf = (listener: typeof setListener) =>
+				listener.mock.calls.map((call: KeyvTelemetryEvent[]) => call[0].key);
+			expect(keysOf(setListener)).toEqual(["a"]);
+			expect(keysOf(deleteListener)).toEqual(["b"]);
 		});
 
 		test("should emit per-key stat:delete on deleteMany()", async () => {

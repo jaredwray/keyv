@@ -248,8 +248,8 @@ type WorkspacePackage = {
 /**
  * Resolve publishable workspace packages. Use the same globs as
  * version-sync.ts. Skip a package when `private` is true. The root package,
- * the website, and `@keyv/fs` are private. Keep `@keyv/fs` private until the
- * adapter is ready to publish.
+ * the website, `@keyv/fs`, and `@keyv/object-storage` are private. Keep these
+ * adapters private until they are ready to publish.
  */
 function getPublishablePackages(): WorkspacePackage[] {
 	const workspaceConfig = yaml.load(fs.readFileSync(path.join(rootDir, "pnpm-workspace.yaml"), "utf-8")) as {

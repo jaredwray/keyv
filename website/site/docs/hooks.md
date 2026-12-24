@@ -52,6 +52,12 @@ keyv.onHook(KeyvHooks.BEFORE_SET, (data) => {
 });
 ```
 
+## Writes with a TTL of zero or less
+
+`set()` deletes the key when the `ttl` is zero or less. The hooks fire in this sequence: `BEFORE_SET`, `BEFORE_DELETE`, `AFTER_DELETE`, `AFTER_SET`. `AFTER_SET` gets `value: undefined`, because Keyv did not write a value.
+
+`setMany()` fires the delete hooks for the keys that it deletes. They fire after the store write and before `AFTER_SET_MANY`.
+
 ## Hits and misses
 
 `AFTER_GET` and `AFTER_GET_RAW` run on both hits and misses. A miss (missing or expired) passes `undefined` as the value.

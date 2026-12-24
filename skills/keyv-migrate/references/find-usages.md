@@ -93,11 +93,12 @@ rg -n "\.store\s*(===|!==|instanceof)"
 
 **Direct adapter calls.** An adapter's own `set` and `setMany` now take an absolute `expires` timestamp, not a relative `ttl`. For each adapter instance from the first searches that the code keeps in a variable or exports, find its `.set(` and `.setMany(` calls. Fix: [adapters.md](adapters.md#calling-an-adapter-directly).
 
-**TTL values.** A TTL of zero or less now means no TTL. Look for negative TTLs used to expire an entry at once.
+**TTL values.** A TTL of zero or less on `set` or in a `setMany` entry now deletes the key. In v5, `0` meant no expiry. Look for a TTL of `0`, and for a calculated TTL that can be `0`. Replace a `0` that means no expiry with `undefined`, or with `Infinity` to override a default `ttl`. The `ttl` option of the constructor is not affected. A negative TTL needs no change.
 
 ```sh
-rg -n "\.set\([^)]*,\s*-\s*\d"
-rg -n "\bttl\s*:\s*-"
+rg -n "\.set\([^)]*,\s*0\s*\)"
+rg -n "\bttl\s*:\s*0\b"
+rg -n "Math\.max\(\s*0\s*,"
 ```
 
 **Compression.** Entries written with compression by v4 or v5 can't be read by v6. Fix: [stored-data.md](stored-data.md#compressed-data).

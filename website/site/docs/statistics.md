@@ -32,6 +32,8 @@ console.log(keyv.stats.deletes); // 1
 | `deletes` | Deletes |
 | `errors` | Failed operations |
 
+A `set()` with a `ttl` of zero or less deletes the key. It counts as a delete, not as a set.
+
 ## Per-key LRU maps
 
 Each event type has a `Map<string, number>` capped at `maxEntries` (default **1000**). Keys are `namespace::key` when a namespace is set, otherwise just `key`.

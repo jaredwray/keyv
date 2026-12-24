@@ -15,6 +15,7 @@ Community adapters let you use backends beyond the [official list](/docs/storage
 | Adapter | Description |
 |---------|-------------|
 | [@resolid/keyv-sqlite](https://github.com/huijiewei/keyv-sqlite) | SQLite storage adapter for Keyv |
+| [beat-keyv](https://github.com/psrockstar098/beat-erlang/tree/main/integrations/keyv) | BEAT storage adapter for Keyv (community/external) |
 | [keyv-arango](https://github.com/TimMikeladze/keyv-arango) | ArangoDB storage adapter for Keyv |
 | [keyv-azuretable](https://github.com/howlowck/keyv-azuretable) | Azure Table Storage/API adapter for Keyv |
 | [keyv-browser](https://github.com/zaaack/keyv-browser) | Browser storage adapter including localStorage and indexedDB |

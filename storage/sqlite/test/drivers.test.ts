@@ -1,5 +1,7 @@
+import { fileURLToPath } from "node:url";
 import { faker } from "@faker-js/faker";
 import BetterSqlite3 from "better-sqlite3";
+import { build } from "esbuild";
 import { describe, expect, test, vi } from "vitest";
 import { resolveDriver } from "../src/drivers/index.js";
 import type { SqliteDriver } from "../src/drivers/types.js";
@@ -141,6 +143,19 @@ describe("driver selection", () => {
 		await expect(resolveDriver("bun:sqlite")).rejects.toThrow(
 			/Failed to load SQLite driver "bun:sqlite"/,
 		);
+	});
+
+	test("should bundle for Node.js with esbuild without marking bun:sqlite as external", async () => {
+		const result = await build({
+			entryPoints: [fileURLToPath(new URL("../src/index.ts", import.meta.url))],
+			bundle: true,
+			platform: "node",
+			format: "esm",
+			write: false,
+			logLevel: "silent",
+		});
+		// The import stays in the bundle, so the driver still loads in the Bun runtime
+		expect(result.outputFiles[0].text).toContain('import("bun:sqlite")');
 	});
 
 	test("should accept a custom SqliteDriver object", async () => {
