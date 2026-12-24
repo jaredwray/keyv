@@ -291,7 +291,7 @@ export class KeyvDynamo extends Hookified implements KeyvStorageAdapter {
 			}
 
 			if (this.isExpired(Item)) {
-				await this.delete(key);
+				await this.deleteExpired(key);
 				return undefined as KeyvStorageGetResult<Value>;
 			}
 
@@ -362,9 +362,7 @@ export class KeyvDynamo extends Hookified implements KeyvStorageAdapter {
 			});
 
 			// Delete expired entries
-			if (expiredKeys.length > 0) {
-				await this.deleteMany(expiredKeys);
-			}
+			await Promise.all(expiredKeys.map(async (key) => this.deleteExpired(key)));
 
 			return results;
 			/* v8 ignore start -- @preserve */
@@ -483,7 +481,7 @@ export class KeyvDynamo extends Hookified implements KeyvStorageAdapter {
 			}
 
 			if (this.isExpired(Item)) {
-				await this.delete(key);
+				await this.deleteExpired(key);
 				return false;
 			}
 
@@ -548,9 +546,7 @@ export class KeyvDynamo extends Hookified implements KeyvStorageAdapter {
 				return true;
 			});
 
-			if (expiredKeys.length > 0) {
-				await this.deleteMany(expiredKeys);
-			}
+			await Promise.all(expiredKeys.map(async (key) => this.deleteExpired(key)));
 
 			return results;
 			/* v8 ignore start -- @preserve */
@@ -604,7 +600,7 @@ export class KeyvDynamo extends Hookified implements KeyvStorageAdapter {
 			for (const item of scanResult.Items ?? []) {
 				/* v8 ignore next 3 -- @preserve */
 				if (this.isExpired(item, now)) {
-					await this.delete(this.removeKeyPrefix(item.id as string, this._namespace));
+					await this.deleteExpired(this.removeKeyPrefix(item.id as string, this._namespace));
 					continue;
 				}
 
@@ -742,6 +738,28 @@ export class KeyvDynamo extends Hookified implements KeyvStorageAdapter {
 				}
 			} else {
 				throw error;
+			}
+		}
+	}
+
+	/**
+	 * Deletes an item only if it is still expired, so a value written after the read is kept.
+	 * The condition matches {@link isExpired}.
+	 * @param key - The key, before the namespace prefix is added.
+	 */
+	private async deleteExpired(key: string): Promise<void> {
+		const now = Date.now();
+		try {
+			await this._client.delete({
+				TableName: this._opts.tableName,
+				Key: { id: this.formatKey(key) },
+				ConditionExpression:
+					"expiresAtMs <= :now OR (attribute_not_exists(expiresAtMs) AND expiresAt <= :limit)",
+				ExpressionAttributeValues: { ":now": now, ":limit": now / 1000 + 1 },
+			});
+		} catch (error) {
+			if ((error as Error).name !== "ConditionalCheckFailedException") {
+				this.emit("error", error);
 			}
 		}
 	}

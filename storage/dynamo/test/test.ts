@@ -326,6 +326,88 @@ describe("expiration", () => {
 	});
 });
 
+describe("expired entry cleanup", () => {
+	/**
+	 * Stores an expired item without `expiresAt`, the attribute that DynamoDB TTL reads. DynamoDB
+	 * Local can delete an expired item in seconds, so only the adapter must be able to delete it.
+	 */
+	async function putExpired(dynamo: KeyvDynamo, key: string): Promise<void> {
+		// The set waits until the table is ready.
+		await dynamo.set(key, "expired-value");
+		await dynamo.client.put({
+			TableName: dynamo.tableName,
+			Item: {
+				id: dynamo.formatKey(key),
+				value: "expired-value",
+				expiresAtMs: Date.now() - 1000,
+			},
+		});
+	}
+
+	const reads: Array<[string, (dynamo: KeyvDynamo, key: string) => Promise<unknown>]> = [
+		["get", async (dynamo, key) => dynamo.get(key)],
+		["getMany", async (dynamo, key) => dynamo.getMany([key])],
+		["has", async (dynamo, key) => dynamo.has(key)],
+		["hasMany", async (dynamo, key) => dynamo.hasMany([key])],
+		["iterator", async (dynamo) => dynamo.iterator().next()],
+	];
+
+	it.for(reads)(
+		"%s should keep a value written after it read an expired one",
+		async ([, read], t) => {
+			const tableName = faker.string.uuid();
+			const reader = new KeyvDynamo({ endpoint: dynamoURL, tableName });
+			const writer = new KeyvDynamo({ endpoint: dynamoURL, tableName });
+			const onError = vi.fn();
+			reader.on("error", onError);
+			const key = faker.string.uuid();
+			await putExpired(reader, key);
+			const originalDelete = reader.client.delete.bind(reader.client);
+			const deleteSpy = vi
+				.spyOn(reader.client, "delete")
+				.mockImplementationOnce(async (input: any) => {
+					await writer.set(key, "fresh-value");
+					return originalDelete(input);
+				});
+
+			await read(reader, key);
+
+			t.expect(deleteSpy).toHaveBeenCalledTimes(1);
+			await t.expect(writer.get(key)).resolves.toBe("fresh-value");
+			t.expect(onError).not.toHaveBeenCalled();
+		},
+	);
+
+	it.for(reads)("%s should delete an item that is still expired", async ([, read], t) => {
+		const dynamo = store();
+		const key = faker.string.uuid();
+		await putExpired(dynamo, key);
+
+		await read(dynamo, key);
+
+		const { Item } = await dynamo.client.get({
+			TableName: dynamo.tableName,
+			Key: { id: dynamo.formatKey(key) },
+		});
+		t.expect(Item).toBeUndefined();
+	});
+
+	it("should emit an error when the delete of an expired entry fails", async (t) => {
+		const dynamo = store();
+		const key = faker.string.uuid();
+		await putExpired(dynamo, key);
+		const failure = new Error("delete failure");
+		vi.spyOn(dynamo.client, "delete").mockImplementationOnce(async () => {
+			throw failure;
+		});
+		const onError = vi.fn();
+		dynamo.on("error", onError);
+
+		await t.expect(dynamo.get(key)).resolves.toBeUndefined();
+		t.expect(onError).toHaveBeenCalledWith(failure);
+	});
+});
+
 describe("batch operations", () => {
 	it("should set many entries with per-entry expires", async (t) => {
 		const store = new KeyvDynamo({ endpoint: dynamoURL });
