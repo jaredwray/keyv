@@ -327,6 +327,23 @@ describe("expiration", () => {
 });
 
 describe("expired entry cleanup", () => {
+	/**
+	 * Stores an expired item without `expiresAt`, the attribute that DynamoDB TTL reads. DynamoDB
+	 * Local can delete an expired item in seconds, so only the adapter must be able to delete it.
+	 */
+	async function putExpired(dynamo: KeyvDynamo, key: string): Promise<void> {
+		// The set waits until the table is ready.
+		await dynamo.set(key, "expired-value");
+		await dynamo.client.put({
+			TableName: dynamo.tableName,
+			Item: {
+				id: dynamo.formatKey(key),
+				value: "expired-value",
+				expiresAtMs: Date.now() - 1000,
+			},
+		});
+	}
+
 	const reads: Array<[string, (dynamo: KeyvDynamo, key: string) => Promise<unknown>]> = [
 		["get", async (dynamo, key) => dynamo.get(key)],
 		["getMany", async (dynamo, key) => dynamo.getMany([key])],
@@ -344,7 +361,7 @@ describe("expired entry cleanup", () => {
 			const onError = vi.fn();
 			reader.on("error", onError);
 			const key = faker.string.uuid();
-			await reader.set(key, "expired-value", Date.now() - 1000);
+			await putExpired(reader, key);
 			const originalDelete = reader.client.delete.bind(reader.client);
 			const deleteSpy = vi
 				.spyOn(reader.client, "delete")
@@ -361,10 +378,24 @@ describe("expired entry cleanup", () => {
 		},
 	);
 
+	it.for(reads)("%s should delete an item that is still expired", async ([, read], t) => {
+		const dynamo = store();
+		const key = faker.string.uuid();
+		await putExpired(dynamo, key);
+
+		await read(dynamo, key);
+
+		const { Item } = await dynamo.client.get({
+			TableName: dynamo.tableName,
+			Key: { id: dynamo.formatKey(key) },
+		});
+		t.expect(Item).toBeUndefined();
+	});
+
 	it("should emit an error when the delete of an expired entry fails", async (t) => {
 		const dynamo = store();
 		const key = faker.string.uuid();
-		await dynamo.set(key, faker.lorem.word(), Date.now() - 1000);
+		await putExpired(dynamo, key);
 		const failure = new Error("delete failure");
 		vi.spyOn(dynamo.client, "delete").mockImplementationOnce(async () => {
 			throw failure;
