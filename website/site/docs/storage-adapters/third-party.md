@@ -36,9 +36,10 @@ Community adapters let you use backends beyond the [official list](/docs/storage
 1. **Build your adapter** following `KeyvStorageAdapter` (below)
 2. **Test** with [@keyv/test-suite](/docs/test-suite/)
 3. **Publish** to npm with the `keyv` keyword
-4. **Open a PR** adding a row to this page (`website/site/docs/storage-adapters/third-party.md`)
+4. [Open an issue](https://github.com/jaredwray/keyv/issues/new/choose) to request a listing. Include the package name, a link, and a short description.
 
-PR title: `docs: add [your-adapter-name] to third-party storage adapters`. Add the row in alphabetical order.
+A maintainer can add the adapter to the table in alphabetical order.
+See the [contribution guide](https://github.com/jaredwray/keyv/blob/main/CONTRIBUTING.md) for details.
 
 # Building a Storage Adapter
 
