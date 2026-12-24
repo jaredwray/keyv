@@ -5,8 +5,8 @@ import Keyv from "keyv";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import KeyvUpstash, { createKeyv } from "../src/index.js";
 
-const url = process.env.UPSTASH_REDIS_REST_URL ?? "http://localhost:8079";
-const token = process.env.UPSTASH_REDIS_REST_TOKEN ?? "keyv_upstash_token";
+const url = process.env.KEYV_UPSTASH_TEST_URL || "http://localhost:8079";
+const token = process.env.KEYV_UPSTASH_TEST_TOKEN || "keyv_upstash_token";
 
 const client = new Redis({ url, token, automaticDeserialization: false });
 
@@ -36,6 +36,7 @@ function tracked(store: KeyvUpstash): KeyvUpstash {
 
 afterEach(async () => {
 	vi.unstubAllEnvs();
+	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 	if (createdKeys.size > 0) {
 		await client.del(...createdKeys);
@@ -237,10 +238,31 @@ describe("namespace", () => {
 	});
 });
 
+describe("clearBatchSize", () => {
+	test("should be the SCAN count, and ignore a value that is not above zero", async () => {
+		const scan = vi.spyOn(client, "scan").mockResolvedValue(["0", []] as never);
+		const fromOptions = new KeyvUpstash({ url, token, clearBatchSize: 5 });
+		const store = new KeyvUpstash(client, { clearBatchSize: 7 });
+		const errors: unknown[] = [];
+		store.on("error", (error) => errors.push(error));
+
+		expect(fromOptions.clearBatchSize).toBe(5);
+		await store.clear();
+		expect(scan).toHaveBeenLastCalledWith("0", expect.objectContaining({ count: 7 }));
+
+		store.clearBatchSize = 9;
+		store.clearBatchSize = 0;
+		await store.iterator().next();
+		expect(scan).toHaveBeenLastCalledWith("0", expect.objectContaining({ count: 9 }));
+		expect(errors).toEqual(["clearBatchSize must be greater than 0"]);
+		expect(new KeyvUpstash(client, { clearBatchSize: -1 }).clearBatchSize).toBeGreaterThan(0);
+	});
+});
+
 describe("iterator and clear", () => {
 	test("should go through every SCAN page", async () => {
 		const namespace = faker.string.alphanumeric(8);
-		const store = tracked(new KeyvUpstash(client, { namespace }));
+		const store = tracked(new KeyvUpstash(client, { namespace, clearBatchSize: 100 }));
 		const keys = Array.from({ length: 250 }, (_, index) => `key-${index}`);
 		await store.setMany(keys.map((key) => ({ key, value: key })));
 		const scan = vi.spyOn(client, "scan");
@@ -258,6 +280,30 @@ describe("iterator and clear", () => {
 		await store.clear();
 		expect(scan.mock.calls.length).toBeGreaterThan(1);
 		expect(await store.hasMany(keys)).toEqual(keys.map(() => false));
+	});
+
+	test("should read at most 100 values with each MGET", async () => {
+		// Without auto-pipelining, so the client's methods can be spied on.
+		const plain = new Redis({
+			url,
+			token,
+			automaticDeserialization: false,
+			enableAutoPipelining: false,
+		});
+		const keys = Array.from({ length: 250 }, (_, index) => `key-${index}`);
+		vi.spyOn(plain, "scan").mockResolvedValue(["0", keys] as never);
+		const mget = vi
+			.spyOn(plain, "mget")
+			.mockImplementation((async (batch: string[]) => batch) as never);
+		const store = new KeyvUpstash(plain);
+
+		const entries: Array<[string, unknown]> = [];
+		for await (const entry of store.iterator()) {
+			entries.push(entry);
+		}
+
+		expect(mget.mock.calls.map(([batch]) => (batch as string[]).length)).toEqual([100, 100, 50]);
+		expect(entries).toEqual(keys.map((key) => [key, key]));
 	});
 
 	test("should skip a key that is gone between SCAN and MGET", async () => {
@@ -303,6 +349,72 @@ describe("errors", () => {
 
 		await expect(keyv.get("key")).rejects.toThrow();
 		await expect(keyv.set("key", "value")).rejects.toThrow();
+	});
+
+	test("should not put keys or values in the error of a rejected request", async () => {
+		// The client adds the full command to the error of an HTTP error response.
+		vi.stubGlobal(
+			"fetch",
+			async () => new Response('{"error":"ERR daily request limit exceeded"}', { status: 400 }),
+		);
+		const store = new KeyvUpstash(client, { namespace: "secret-namespace" });
+		const requests = [
+			() => store.get("secret-key"),
+			() => store.getMany(["secret-key"]),
+			() => store.set("secret-key", "secret-value"),
+			() => store.setMany([{ key: "secret-key", value: "secret-value" }]),
+			() => store.delete("secret-key"),
+			() => store.deleteMany(["secret-key"]),
+			() => store.has("secret-key"),
+			() => store.hasMany(["secret-key"]),
+			() => store.clear(),
+			() => store.iterator().next(),
+		];
+
+		for (const request of requests) {
+			const error = await request().then(
+				() => undefined,
+				(reason: Error) => reason,
+			);
+			expect(error?.message).toBe("ERR daily request limit exceeded");
+			expect(error?.stack).not.toContain("secret");
+		}
+
+		// The client can also reject with a reason that is not an Error. The adapter keeps it.
+		vi.spyOn(client, "scan").mockRejectedValue("aborted" as never);
+		await expect(store.clear()).rejects.toBe("aborted");
+	});
+
+	test("should not put a response that is not valid JSON in the error", async () => {
+		// A response that stops early. The client adds the response text to its error.
+		vi.stubGlobal("fetch", async () => new Response('{"result":"secret-value'));
+		const store = new KeyvUpstash(client);
+
+		const error = await store.get("key").then(
+			() => undefined,
+			(reason: Error) => reason,
+		);
+
+		expect(error?.message).toBe("Upstash returned a response that is not valid JSON.");
+		expect(error?.stack).not.toContain("secret");
+		expect(error?.cause).toBeUndefined();
+	});
+
+	test("should not put keys or values in the error of a rejected MGET in iterator()", async () => {
+		// Without auto-pipelining, so the client's methods can be spied on.
+		const plain = new Redis({
+			url,
+			token,
+			automaticDeserialization: false,
+			enableAutoPipelining: false,
+		});
+		vi.spyOn(plain, "scan").mockResolvedValue(["0", ["secret-key"]] as never);
+		vi.spyOn(plain, "mget").mockRejectedValue(
+			new Error('ERR limit, command was: ["mget","secret-key"]'),
+		);
+		const store = new KeyvUpstash(plain);
+
+		await expect(store.iterator().next()).rejects.toThrow(/^ERR limit$/);
 	});
 });
 

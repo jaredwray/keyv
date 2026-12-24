@@ -28,6 +28,7 @@ Use [Upstash Redis](https://upstash.com/docs/redis/overall/getstarted) as a Keyv
 - [Usage with Namespaces](#usage-with-namespaces)
 - [Commands per Call](#commands-per-call)
 - [Options](#options)
+- [Errors](#errors)
 - [Properties](#properties)
 - [Methods](#methods)
 - [License](#license)
@@ -160,10 +161,12 @@ Upstash bills each Redis command. Batch methods send one HTTP request, but every
 | `hasMany(keys)` | one `EXISTS` per key |
 | `delete(key)` | 4 (`MULTI`, `EXISTS`, `DEL`, `EXEC`) |
 | `deleteMany(keys)` | `2N + 2` for `N` keys |
-| `clear()` | one `SCAN` per page of up to 100 keys, plus one `DEL` per page that has keys |
-| `iterator()` | one `SCAN` per page of up to 100 keys, plus one `MGET` per page that has keys |
+| `clear()` | one `SCAN` per batch of about `clearBatchSize` keys in the database, plus one `DEL` per batch that has keys to delete |
+| `iterator()` | one `SCAN` per batch of about `clearBatchSize` keys in the database, plus one `MGET` for each group of up to 100 keys that it reads |
 
 `delete` and `deleteMany` check each key with `EXISTS` before the `DEL`, so the result is right for a key that has expired but was not yet removed.
+
+`SCAN` examines all keys in the database, not only the keys in your namespace. The default `clearBatchSize` is `1000`.
 
 ## Options
 
@@ -173,8 +176,15 @@ Upstash bills each Redis command. Batch methods send one HTTP request, but every
 | `token` | `string` | — | The REST token of the Upstash Redis database. |
 | `namespace` | `string` | `undefined` | Key prefix for namespace isolation. |
 | `namespaceSeparator` | `string` | `'::'` | Separator placed between the namespace and key. |
+| `clearBatchSize` | `number` | `1000` | The `SCAN` count that `clear()` and `iterator()` use. |
 
 When you do not give `url` and `token`, the adapter uses `Redis.fromEnv()`.
+
+## Errors
+
+On an HTTP error, `@upstash/redis` adds the command to the error message. For a response that is not valid JSON, it adds the response text. Both can contain keys and values. The adapter removes them before the error goes to your code.
+
+The adapter does not change the errors of your own `.client` calls. With auto-pipelining, the client sends calls from the same moment in one request. Thus such an error can contain commands of the adapter. To prevent this, give the adapter its own client.
 
 ## Properties
 
@@ -202,11 +212,19 @@ The separator between the namespace and key.
 |---|---|
 | `string` | `'::'` |
 
+### .clearBatchSize
+
+The `SCAN` count that `clear()` and `iterator()` use. A value that is not above zero emits `error` and does not change it.
+
+| Type | Default |
+|---|---|
+| `number` | `1000` |
+
 ## Methods
 
 ### constructor(clientOrOptions?, options?)
 
-Creates a new `KeyvUpstash` instance. Give a `KeyvUpstashOptions` object or an `@upstash/redis` client. The optional second argument takes `namespace` and `namespaceSeparator`, for use with a client.
+Creates a new `KeyvUpstash` instance. Give a `KeyvUpstashOptions` object or an `@upstash/redis` client. The optional second argument takes `namespace`, `namespaceSeparator`, and `clearBatchSize`, for use with a client.
 
 ### .get(key)
 

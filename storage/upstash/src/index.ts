@@ -22,16 +22,27 @@ export type KeyvUpstashOptions = {
 	namespace?: string;
 	/** Separator placed between the namespace and key. Defaults to `"::"`. */
 	namespaceSeparator?: string;
+	/**
+	 * The `SCAN` count that `clear()` and `iterator()` use. Each `SCAN` call examines about this
+	 * number of keys in the whole database. Defaults to `1000`.
+	 */
+	clearBatchSize?: number;
 };
 
 /**
  * Options for {@link KeyvUpstash} when you give your own `@upstash/redis` client, for example one
  * from `@upstash/redis/cloudflare` or `@upstash/redis/fastly`.
  */
-export type KeyvUpstashClientOptions = Pick<KeyvUpstashOptions, "namespace" | "namespaceSeparator">;
+export type KeyvUpstashClientOptions = Pick<
+	KeyvUpstashOptions,
+	"namespace" | "namespaceSeparator" | "clearBatchSize"
+>;
 
 /** The client methods that {@link isRedis} checks for. */
 const redisMethods = ["pipeline", "multi", "get", "set", "mget", "scan"] as const;
+
+/** The most keys that `iterator()` reads with one `MGET`, so that one response stays small. */
+const maxKeysPerMget = 100;
 
 /**
  * Detects an `@upstash/redis` client. It checks the shape instead of `instanceof`, so it also
@@ -99,6 +110,32 @@ function toStoredValue(value: unknown): string {
 }
 
 /**
+ * Throws a client error again, without keys or values in it. On an HTTP error, `@upstash/redis`
+ * adds `, command was: <request JSON>` to the message. For a response that is not valid JSON, it
+ * adds the response text. Keys and stored values must not go to `error` listeners or logs.
+ * @param error - The error from the client.
+ * @throws The same error without the command, or a new error for a response that is not valid JSON.
+ */
+function throwWithoutData(error: unknown): never {
+	if (error instanceof Error) {
+		// The `cause` of this error also quotes the response, so do not keep it.
+		if (error.name === "UpstashJSONParseError") {
+			throw new Error("Upstash returned a response that is not valid JSON.");
+		}
+
+		const index = error.message.indexOf(", command was: ");
+		if (index !== -1) {
+			const message = error.message.slice(0, index);
+			// The stack contains a copy of the message.
+			error.stack = error.stack?.replace(error.message, () => message);
+			error.message = message;
+		}
+	}
+
+	throw error;
+}
+
+/**
  * A Keyv storage adapter for [Upstash Redis](https://upstash.com/docs/redis/overall/getstarted).
  * It uses `@upstash/redis`, which sends each command over HTTP, so it works in serverless and edge
  * runtimes that cannot keep a TCP connection open.
@@ -107,16 +144,15 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 	private _client: Redis;
 	private _namespace?: string;
 	private _namespaceSeparator = "::";
-	/** Number of keys that each `SCAN` call asks for in `clear()` and `iterator()`. */
-	private _scanCount = 100;
+	private _clearBatchSize = 1000;
 
 	/**
 	 * Creates a new KeyvUpstash adapter.
 	 * @param clientOrOptions - A {@link KeyvUpstashOptions} object, or an `@upstash/redis` client.
 	 * Create the client with `automaticDeserialization: false`, so it returns the stored strings
 	 * as-is.
-	 * @param options - The namespace options. Use them with a client; with an options object they
-	 * override its `namespace` and `namespaceSeparator`.
+	 * @param options - The namespace and batch options. Use them with a client; with an options
+	 * object they override its values.
 	 * @throws If the client does not have `automaticDeserialization: false`.
 	 */
 	constructor(clientOrOptions?: KeyvUpstashOptions | Redis, options?: KeyvUpstashClientOptions) {
@@ -135,10 +171,14 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 			settings = { ...clientOrOptions, ...options };
 		}
 
-		const { namespace, namespaceSeparator } = settings;
+		const { namespace, namespaceSeparator, clearBatchSize } = settings;
 		this._namespace = namespace;
 		if (namespaceSeparator !== undefined) {
 			this._namespaceSeparator = namespaceSeparator;
+		}
+
+		if (clearBatchSize !== undefined && clearBatchSize > 0) {
+			this._clearBatchSize = clearBatchSize;
 		}
 	}
 
@@ -196,12 +236,33 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 	}
 
 	/**
+	 * Gets the `SCAN` count that `clear()` and `iterator()` use.
+	 * @returns The batch size.
+	 */
+	public get clearBatchSize(): number {
+		return this._clearBatchSize;
+	}
+
+	/**
+	 * Sets the `SCAN` count that `clear()` and `iterator()` use.
+	 * @param value - A number above zero. For other values the adapter emits `error` and keeps
+	 * the current batch size.
+	 */
+	public set clearBatchSize(value: number) {
+		if (value > 0) {
+			this._clearBatchSize = value;
+		} else {
+			this.emit("error", "clearBatchSize must be greater than 0");
+		}
+	}
+
+	/**
 	 * Gets a value.
 	 * @param key - The key to get.
 	 * @returns The stored value, or `undefined` if the key does not exist.
 	 */
 	public async get<Value>(key: string): Promise<KeyvStorageGetResult<Value>> {
-		const value = await this._client.get<Value>(this.formatKey(key));
+		const value = await this._client.get<Value>(this.formatKey(key)).catch(throwWithoutData);
 		return (value ?? undefined) as KeyvStorageGetResult<Value>;
 	}
 
@@ -217,7 +278,9 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 			return [];
 		}
 
-		const values = await this._client.mget<Value[]>(keys.map((key) => this.formatKey(key)));
+		const values = await this._client
+			.mget<Value[]>(keys.map((key) => this.formatKey(key)))
+			.catch(throwWithoutData);
 		return values.map((value) => (value ?? undefined) as KeyvStorageGetResult<Value | undefined>);
 	}
 
@@ -231,10 +294,10 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 	 */
 	public async set(key: string, value: unknown, expires?: number): Promise<boolean> {
 		const expiry = toExpiry(expires);
-		const result = expiry
-			? await this._client.set(this.formatKey(key), toStoredValue(value), expiry)
-			: await this._client.set(this.formatKey(key), toStoredValue(value));
-		return result === "OK";
+		const request = expiry
+			? this._client.set(this.formatKey(key), toStoredValue(value), expiry)
+			: this._client.set(this.formatKey(key), toStoredValue(value));
+		return (await request.catch(throwWithoutData)) === "OK";
 	}
 
 	/**
@@ -257,7 +320,7 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 			}
 		}
 
-		const results = await pipeline.exec();
+		const results = await pipeline.exec().catch(throwWithoutData);
 		return results.map((result) => result === "OK");
 	}
 
@@ -290,7 +353,7 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 	 * @returns `true` if the key exists, `false` otherwise.
 	 */
 	public async has(key: string): Promise<boolean> {
-		return (await this._client.exists(this.formatKey(key))) > 0;
+		return (await this._client.exists(this.formatKey(key)).catch(throwWithoutData)) > 0;
 	}
 
 	/**
@@ -308,7 +371,7 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 			pipeline.exists(this.formatKey(key));
 		}
 
-		const results = await pipeline.exec<number[]>();
+		const results = await pipeline.exec<number[]>().catch(throwWithoutData);
 		return results.map((result) => result > 0);
 	}
 
@@ -322,37 +385,43 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 	public async clear(): Promise<void> {
 		let cursor = "0";
 		do {
-			const [next, keys] = await this._client.scan(cursor, {
-				match: this.getKeyPattern(),
-				count: this._scanCount,
-				type: "string",
-			});
+			const [next, keys] = await this._client
+				.scan(cursor, {
+					match: this.getKeyPattern(),
+					count: this._clearBatchSize,
+					type: "string",
+				})
+				.catch(throwWithoutData);
 			cursor = next;
 			const owned = this.filterScannedKeys(keys);
 			if (owned.length > 0) {
-				await this._client.del(...owned);
+				await this._client.del(...owned).catch(throwWithoutData);
 			}
 		} while (cursor !== "0");
 	}
 
 	/**
 	 * Iterates over the entries in the current namespace with `SCAN`, and gets the values of each
-	 * page of keys with one `MGET` command. The namespace prefix is removed from the yielded keys.
+	 * page of keys with `MGET`, at most {@link maxKeysPerMget} keys at a time. The namespace prefix
+	 * is removed from the yielded keys.
 	 * @yields `[key, value]` pairs.
 	 */
 	public async *iterator<Value>(): AsyncGenerator<[string, Value | undefined], void, unknown> {
 		let cursor = "0";
 		do {
-			const [next, keys] = await this._client.scan(cursor, {
-				match: this.getKeyPattern(),
-				count: this._scanCount,
-				type: "string",
-			});
+			const [next, keys] = await this._client
+				.scan(cursor, {
+					match: this.getKeyPattern(),
+					count: this._clearBatchSize,
+					type: "string",
+				})
+				.catch(throwWithoutData);
 			cursor = next;
 			const owned = this.filterScannedKeys(keys);
-			if (owned.length > 0) {
-				const values = await this._client.mget<Array<Value | null>>(owned);
-				for (const [index, key] of owned.entries()) {
+			for (let start = 0; start < owned.length; start += maxKeysPerMget) {
+				const batch = owned.slice(start, start + maxKeysPerMget);
+				const values = await this._client.mget<Array<Value | null>>(batch).catch(throwWithoutData);
+				for (const [index, key] of batch.entries()) {
 					const value = values[index];
 					// A key that expired or was deleted between SCAN and MGET has a null value.
 					if (value === null || value === undefined) {
@@ -394,7 +463,7 @@ export class KeyvUpstash extends Hookified implements KeyvStorageAdapter {
 			transaction.del(this.formatKey(key));
 		}
 
-		const results = await transaction.exec<number[]>();
+		const results = await transaction.exec<number[]>().catch(throwWithoutData);
 		return keys.map((_key, index) => results[index * 2] > 0);
 	}
 
@@ -451,7 +520,7 @@ export default KeyvUpstash;
 /**
  * Creates a Keyv instance with the Upstash Redis adapter.
  * @param clientOrOptions - {@link KeyvUpstashOptions} or an `@upstash/redis` client.
- * @param options - The namespace options, for use with a client.
+ * @param options - The namespace and batch options, for use with a client.
  * @returns A Keyv instance that uses the Upstash Redis adapter.
  */
 export function createKeyv(

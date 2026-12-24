@@ -3,12 +3,15 @@ import { startUpstashProxy } from "./upstash-proxy.js";
 
 /**
  * Starts the local Upstash REST proxy in front of the `keyv_redis` container from
- * `scripts/docker-compose.yaml`. Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` to
+ * `scripts/docker-compose.yaml`. Set `KEYV_UPSTASH_TEST_URL` and `KEYV_UPSTASH_TEST_TOKEN` to
  * run the tests against a real Upstash database instead.
+ *
+ * The tests delete all keys in that database. Use a database that holds only test data. The tests
+ * do not read `UPSTASH_REDIS_REST_URL`, so they do not delete the data of an application.
  * @returns A function that stops the proxy.
  */
 export default async function setup(): Promise<(() => Promise<void>) | undefined> {
-	if (process.env.UPSTASH_REDIS_REST_URL) {
+	if (process.env.KEYV_UPSTASH_TEST_URL) {
 		return undefined;
 	}
 
