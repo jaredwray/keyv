@@ -50,6 +50,7 @@ Requires Postgres 9.5 or newer for `ON CONFLICT` support to allow performant ups
 - [Supabase](#supabase)
 - [Prisma Postgres](#prisma-postgres)
 - [Google Cloud SQL for PostgreSQL](#google-cloud-sql-for-postgresql)
+- [Azure Database for PostgreSQL](#azure-database-for-postgresql)
 - [Testing](#testing)
 - [License](#license)
 
@@ -1163,6 +1164,233 @@ const keyv = new Keyv({
 ```
 
 Each application instance with this option runs its own timer. With many Cloud Run instances, use a long interval. See [Expired entries and `clearExpiredInterval`](#expired-entries-and-clearexpiredinterval) for more data. Do not set `useUnloggedTable: true` unless you can lose all entries at the same time. See [`useUnloggedTable` on a managed host](#useunloggedtable-on-a-managed-host).
+
+# Azure Database for PostgreSQL
+
+`@keyv/postgres` connects to [Azure Database for PostgreSQL Flexible Server](https://learn.microsoft.com/en-us/azure/postgresql/overview) with the same `pg` pool that it uses for any PostgreSQL server. The adapter passes `uri` to `pg` as its `connectionString` and passes `ssl` to `pg` unchanged. It passes options that it does not know, such as `max` and `password`, to `pg.Pool`. `createKeyv` accepts the same options.
+
+The host name of a server is `<server-name>.postgres.database.azure.com`. PostgreSQL listens on port `5432`. The optional built-in PgBouncer listens on port `6432` of the same host.
+
+## Public access and private access
+
+You select the network option when you create the server:
+
+| Option | Who can connect | What to configure |
+| --- | --- | --- |
+| Public access | Clients with an IP address that a firewall rule allows | Firewall rules, which are empty by default |
+| Private access (VNet integration) | Clients in the virtual network of the server or in a connected network | A delegated subnet and a private DNS zone |
+
+- **Public access.** Add the outbound IP address of your application to the firewall rules. The rules accept only IPv4 addresses, and a change can take up to five minutes. The option that allows all Azure services also allows the resources of other Azure customers. See [Public access](https://learn.microsoft.com/en-us/azure/postgresql/network/concepts-networking-public).
+- **Private access.** Link the private DNS zone to the virtual network of your application. Without that link, the application cannot resolve the host name. See [Private access](https://learn.microsoft.com/en-us/azure/postgresql/network/concepts-networking-private).
+- **Private endpoint.** A server with public access can also have a [private endpoint](https://learn.microsoft.com/en-us/azure/postgresql/network/concepts-networking-private-link). Microsoft recommends this alternative to VNet integration.
+
+Use the full host name in `uri` with each option. The IP address of the server can change, and an IP address fails the hostname check of TLS.
+
+## Connection string with verified TLS
+
+Put the user, password, and database name in `uri`. Percent-encode the user and the password:
+
+```js
+import fs from 'node:fs';
+import Keyv from 'keyv';
+import KeyvPostgres from '@keyv/postgres';
+
+const user = encodeURIComponent(process.env.DB_USER);
+const password = encodeURIComponent(process.env.DB_PASS);
+
+const keyv = new Keyv({
+  store: new KeyvPostgres({
+    uri: `postgresql://${user}:${password}@mydb.postgres.database.azure.com:5432/${process.env.DB_NAME}`,
+    schema: 'keyv',
+    ssl: {
+      ca: fs.readFileSync('/path/to/azure-postgres-ca.pem').toString(),
+      rejectUnauthorized: true,
+    },
+  }),
+});
+keyv.on('error', (error) => console.error('Azure PostgreSQL error', error));
+```
+
+Flexible Server requires TLS 1.2 or 1.3 by default. The server refuses a connection that has no `ssl` option and no `sslmode`. `rejectUnauthorized` defaults to `true`. The example shows it only to make the setting clear.
+
+### Root certificates for Azure
+
+Azure uses certificates from two root CAs: DigiCert Global Root G2 and Microsoft RSA Root CA 2017. Put the two root certificates in one PEM file:
+
+```shell
+curl -o digicert-g2.pem https://cacerts.digicert.com/DigiCertGlobalRootG2.crt.pem
+curl -o microsoft-rsa-2017.crt "https://www.microsoft.com/pkiops/certs/Microsoft%20RSA%20Root%20Certificate%20Authority%202017.crt"
+openssl x509 -inform DER -in microsoft-rsa-2017.crt -out microsoft-rsa-2017.pem
+cat digicert-g2.pem microsoft-rsa-2017.pem > azure-postgres-ca.pem
+```
+
+- **`ssl: { ca }`** replaces the default CA list of Node.js. Include the two roots, because a file with only one root can fail after a certificate rotation.
+- **`ssl: true`** also verifies the CA and the hostname. The default CA list of Node.js contains the two roots, so you do not need a CA file. Use `ssl: { ca }` to trust only the CAs of Azure.
+- Do not put intermediate certificates or the server certificate in the file. Azure replaces them without an announcement, and then the connection fails.
+- Do not use `ssl: { rejectUnauthorized: false }`. It connects, but it accepts any certificate.
+
+Microsoft lists the current root CAs in [TLS in Azure Database for PostgreSQL](https://learn.microsoft.com/en-us/azure/postgresql/security/security-tls). Azure does not support client certificates, so do not set `ssl.cert` or `ssl.key`.
+
+### `sslmode` in an Azure connection string
+
+You can configure TLS in `uri` instead of with the `ssl` option:
+
+```js
+const keyvPostgres = new KeyvPostgres(
+  'postgresql://user:pass@mydb.postgres.database.azure.com:5432/dbname?sslmode=verify-full&sslrootcert=/path/to/azure-postgres-ca.pem',
+);
+```
+
+- **`sslmode=verify-full`** verifies the CA and the hostname. Without `sslrootcert`, `pg` uses the default CA list of Node.js.
+- **`sslmode=require`** is common in Azure examples. `pg` 8 uses `require` as `verify-full` and logs a security warning. Change it to `verify-full` to remove the warning.
+- When the URI has SSL parameters, `pg` ignores the `ssl` option. See [Configuring TLS in the URI](#configuring-tls-in-the-uri).
+
+## Microsoft Entra ID without a password
+
+With [Microsoft Entra authentication](https://learn.microsoft.com/en-us/azure/postgresql/security/security-entra-concepts), an access token replaces the database password. Install the Azure Identity library with the adapter:
+
+```shell
+npm install --save keyv @keyv/postgres @azure/identity
+```
+
+`pg` accepts an async function as `password` and calls it for each new connection:
+
+```js
+import fs from 'node:fs';
+import { DefaultAzureCredential } from '@azure/identity';
+import Keyv from 'keyv';
+import KeyvPostgres from '@keyv/postgres';
+
+const credential = new DefaultAzureCredential();
+
+const keyv = new Keyv({
+  store: new KeyvPostgres({
+    uri: '', // necessary: a connection string replaces the password function
+    host: 'mydb.postgres.database.azure.com',
+    port: 5432,
+    database: process.env.DB_NAME,
+    user: 'my-app-identity',
+    password: async () => {
+      const { token } = await credential.getToken('https://ossrdbms-aad.database.windows.net/.default');
+      return token;
+    },
+    ssl: {
+      ca: fs.readFileSync('/path/to/azure-postgres-ca.pem').toString(),
+      rejectUnauthorized: true,
+    },
+    schema: 'keyv',
+    max: 5,
+  }),
+});
+keyv.on('error', (error) => console.error('Azure PostgreSQL error', error));
+```
+
+**Set `uri` to an empty string.** `pg` applies the values from a connection string over the other pool options. This includes an empty password, so `pg` does not call the `password` function when `uri` has a value. If you omit `uri`, the adapter uses its default, `postgresql://localhost:5432`, and the result is the same. With `uri: ''`, `pg` reads `host`, `port`, `database`, `user`, and `password` from the options.
+
+- `user` is the name of the database role. For a managed identity or a service principal, it is the display name. For a user, it is the User Principal Name. For a group, it is the group name. Do not percent-encode it here.
+- `DefaultAzureCredential` uses the managed identity of the application in Azure and your developer login on a local computer. For a user-assigned managed identity, set `managedIdentityClientId` in its options or set the `AZURE_CLIENT_ID` environment variable.
+- If `getToken()` fails, the connection fails, and the store emits `error`.
+
+### Database role for the identity
+
+1. Enable Microsoft Entra authentication on the server and add a Microsoft Entra administrator. See [Use Microsoft Entra ID for authentication](https://learn.microsoft.com/en-us/azure/postgresql/security/security-entra-configure).
+2. Connect to the `postgres` database as that administrator and create a role for the identity:
+
+   ```sql
+   select * from pgaadauth_create_principal('my-app-identity', false, false);
+   ```
+
+3. Let the role create the `keyv` schema in the database of your application:
+
+   ```sql
+   GRANT CREATE ON DATABASE mydb TO "my-app-identity";
+   ```
+
+### Token lifetime and dedicated pools
+
+PostgreSQL examines the token only when a connection opens. An open connection continues to work after its token expires. Each new connection calls the `password` function again, so it gets a valid token. For managed identities and service principals, the Azure Identity library keeps tokens in memory. Thus most calls do not send a request to Microsoft Entra ID.
+
+The adapter shares a `pg.Pool` between stores only when it can make a cache key from the pool options. It cannot do this when an option contains a function, such as `password` or `ssl.checkServerIdentity`. The same is true for an object that is not a plain object, such as `ssl.secureContext`. A CA certificate in a string or a `Buffer` does not prevent a shared pool.
+
+Thus each `KeyvPostgres` instance with a `password` function has its own pool of up to `max` connections:
+
+- Create the store one time for each process, not for each request.
+- Call `await keyv.disconnect()` when you no longer need the store. The adapter keeps its reference to a dedicated pool until you call `disconnect()`, which closes the pool.
+
+## Built-in PgBouncer on port 6432
+
+Flexible Server includes [PgBouncer](https://learn.microsoft.com/en-us/azure/postgresql/connectivity/concepts-pgbouncer) on the General Purpose and Memory Optimized tiers. The Burstable tier does not support it. Set the `pgbouncer.enabled` server parameter to `true`, and change the port in `uri` to `6432`:
+
+```js
+const keyv = new Keyv({
+  store: new KeyvPostgres({
+    uri: `postgresql://${user}:${password}@mydb.postgres.database.azure.com:6432/${process.env.DB_NAME}`,
+    schema: 'keyv',
+    ssl: { ca: fs.readFileSync('/path/to/azure-postgres-ca.pem').toString() },
+    max: 5,
+  }),
+});
+```
+
+With Microsoft Entra ID, set `port: 6432` instead. The TLS settings are the same for the two ports.
+
+The `pgbouncer.pool_mode` server parameter sets when PgBouncer can give a PostgreSQL connection to a different client:
+
+- **Transaction mode (the default).** PgBouncer releases the connection after each transaction. Use this mode for Keyv. The adapter does not use named prepared statements, `SET`, `LISTEN`, advisory locks, or temporary tables. Each operation sends statements that do not depend on session state. The setup statements also work through PgBouncer.
+- **Session mode.** PgBouncer holds one PostgreSQL connection for each open client connection. The idle connections of `pg.Pool` also hold one each, so this mode gives little benefit to Keyv.
+
+Some `pg` options do not work through PgBouncer:
+
+- `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`, and most settings in `options` are startup parameters. PgBouncer refuses the connection with `unsupported startup parameter`.
+- To limit the time of a query, use `query_timeout`. `pg` applies it in the client. You can also set `statement_timeout` on the database role with `ALTER ROLE`.
+- If you add a name to `pgbouncer.ignore_startup_parameters`, the connection opens, but the setting has no effect.
+
+One process that stays in operation can use port `5432`, because `pg.Pool` keeps its connections open. Use port `6432` for serverless functions or many application instances. A small server accepts few connections: a B1ms server has 35 for users by default. See [Limits](https://learn.microsoft.com/en-us/azure/postgresql/configure-maintain/concepts-limits).
+
+## Keyv options for Flexible Server
+
+| Option | Default | Recommendation for Flexible Server |
+| --- | --- | --- |
+| `schema` | `'public'` | Use a separate schema, such as `keyv` |
+| `table` | `'keyv'` | Change it when two caches use the same schema |
+| `clearExpiredInterval` | `0` (disabled) | Set an interval, such as one hour |
+| `useUnloggedTable` | `false` | Keep `false` with high availability or read replicas |
+
+### Table setup and cleanup
+
+When the adapter connects, it creates its schema, table, and indexes. For a schema other than `public`, the database user needs the `CREATE` privilege on the database, also when the schema exists. From PostgreSQL 15, only the database owner can create tables in `public` by default. Thus a separate schema is also the better option for a Microsoft Entra role.
+
+The adapter deletes an expired row when `get`, `getMany`, `has`, or `hasMany` reads it. To delete expired rows that no client reads again, set `clearExpiredInterval`:
+
+```js
+const keyv = new Keyv({
+  store: new KeyvPostgres({
+    uri,
+    schema: 'keyv',
+    table: 'cache',
+    clearExpiredInterval: 60 * 60 * 1000, // one hour
+    ssl: true,
+  }),
+});
+```
+
+Each application instance with this option runs its own timer. With many instances, use a long interval. See [Expired entries and `clearExpiredInterval`](#expired-entries-and-clearexpiredinterval) for more data.
+
+### High availability and read replicas
+
+With [high availability](https://learn.microsoft.com/en-us/azure/postgresql/high-availability/concepts-high-availability), Azure sends the write-ahead log to a standby server and waits for the standby before it confirms a write. After a failover, the host name stays the same, so `uri` does not change.
+
+A failover closes the open connections. If `pg.Pool` has an idle connection at that time, the pool emits an `error` event that the adapter does not handle. Node.js then stops the process, also when the store has an `error` listener. Run the application on a service that starts it again, such as Azure App Service, Container Apps, or AKS.
+
+`useUnloggedTable: true` makes writes faster, because PostgreSQL does not write the rows to the write-ahead log. On Flexible Server, this has a cost:
+
+- **High availability.** The standby has the table, but not its rows. The table is empty after each failover, also after a planned failover for maintenance.
+- **Scale operations.** Microsoft says that [near-zero downtime scaling](https://learn.microsoft.com/en-us/azure/postgresql/scale/concepts-scaling-resources) loses all the data in unlogged tables.
+- **Read replicas.** A query on an unlogged table fails on a read replica.
+
+Set `useUnloggedTable: true` only if you can lose all entries at the same time. See [`useUnloggedTable` on a managed host](#useunloggedtable-on-a-managed-host).
+
+Connect Keyv to the primary server, not to a [read replica](https://learn.microsoft.com/en-us/azure/postgresql/read-replica/concepts-read-replicas) or a read-only virtual endpoint. The adapter runs its setup statements when it connects, and `get` deletes expired rows. These statements fail on a read-only server, with a logged table and with an unlogged table.
 
 # Testing
 
