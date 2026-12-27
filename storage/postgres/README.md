@@ -1228,7 +1228,7 @@ cat digicert-g2.pem microsoft-rsa-2017.pem > azure-postgres-ca.pem
 - **`ssl: true`** also verifies the CA and the hostname. The default CA list of Node.js contains the two roots, so you do not need a CA file. Use `ssl: { ca }` to trust only the CAs of Azure.
 - Do not put intermediate certificates or the server certificate in the file. Azure replaces them without an announcement, and then the connection fails.
 - Do not use `ssl: { rejectUnauthorized: false }`. It connects, but it accepts any certificate.
-- For a server in a China region, also include DigiCert Global Root CA. Microsoft still lists that root for China.
+- For a server in a China region, also include DigiCert Global Root CA. Microsoft still lists that root for China and for a rotation extension. The default CA list of Node.js does not contain that root. For those servers, use `ssl: { ca }` and do not use `ssl: true`.
 
 Microsoft lists the current root CAs in [TLS in Azure Database for PostgreSQL](https://learn.microsoft.com/en-us/azure/postgresql/security/security-tls). Azure does not support client certificates, so do not set `ssl.cert` or `ssl.key`.
 
