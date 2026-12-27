@@ -1182,7 +1182,7 @@ You select the network option when you create the server:
 
 - **Public access.** Add the outbound IP address of your application to the firewall rules. The rules accept only IPv4 addresses, and a change can take up to five minutes. The option that allows all Azure services also allows the resources of other Azure customers. See [Public access](https://learn.microsoft.com/en-us/azure/postgresql/network/concepts-networking-public).
 - **Private access.** Link the private DNS zone to the virtual network of your application. Without that link, the application cannot resolve the host name. See [Private access](https://learn.microsoft.com/en-us/azure/postgresql/network/concepts-networking-private).
-- **Private endpoint.** A server with public access can also have a [private endpoint](https://learn.microsoft.com/en-us/azure/postgresql/network/concepts-networking-private-link). Microsoft recommends this alternative to VNet integration.
+- **Private endpoint.** A server with public access can also have a [private endpoint](https://learn.microsoft.com/en-us/azure/postgresql/network/concepts-networking-private-link). Microsoft recommends this alternative to VNet integration. Link the private DNS zone `privatelink.postgres.database.azure.com` so that the host name resolves to the private address.
 
 Use the full host name in `uri` with each option. The IP address of the server can change, and an IP address fails the hostname check of TLS.
 
@@ -1228,6 +1228,7 @@ cat digicert-g2.pem microsoft-rsa-2017.pem > azure-postgres-ca.pem
 - **`ssl: true`** also verifies the CA and the hostname. The default CA list of Node.js contains the two roots, so you do not need a CA file. Use `ssl: { ca }` to trust only the CAs of Azure.
 - Do not put intermediate certificates or the server certificate in the file. Azure replaces them without an announcement, and then the connection fails.
 - Do not use `ssl: { rejectUnauthorized: false }`. It connects, but it accepts any certificate.
+- For a server in a China region, also include DigiCert Global Root CA. Microsoft still lists that root for China.
 
 Microsoft lists the current root CAs in [TLS in Azure Database for PostgreSQL](https://learn.microsoft.com/en-us/azure/postgresql/security/security-tls). Azure does not support client certificates, so do not set `ssl.cert` or `ssl.key`.
 
@@ -1289,7 +1290,7 @@ keyv.on('error', (error) => console.error('Azure PostgreSQL error', error));
 
 - `user` is the name of the database role. For a managed identity or a service principal, it is the display name. For a user, it is the User Principal Name. For a group, it is the group name. Do not percent-encode it here.
 - `DefaultAzureCredential` uses the managed identity of the application in Azure and your developer login on a local computer. For a user-assigned managed identity, set `managedIdentityClientId` in its options or set the `AZURE_CLIENT_ID` environment variable.
-- If `getToken()` fails, the connection fails, and the store emits `error`.
+- If `getToken()` fails, the connection fails. The store emits `error` when the first connection fails. A later failure does not emit on the store. Keyv emits `error` when it has a listener.
 
 ### Database role for the identity
 
