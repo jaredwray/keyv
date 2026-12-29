@@ -45,6 +45,7 @@ Redis storage adapter for [Keyv](https://github.com/jaredwray/keyv).
 * [Upstash](#upstash)
 * [Azure Managed Redis and Azure Cache for Redis](#azure-managed-redis-and-azure-cache-for-redis)
 * [Google Cloud Memorystore](#google-cloud-memorystore)
+* [Dragonfly](#dragonfly)
 * [Keyv Redis Options](#keyv-redis-options)
 * [API](#api)
 * [Events](#events)
@@ -1265,6 +1266,218 @@ Remove `password` from `defaults` when you add `credentialsProvider`. In TypeScr
 - **`ERR_IAM_EXHAUSTED` or `ERR_IAM_OTHER`.** The IAM backend rejected the connection for a time. Reconnect with backoff. `ERR_IAM_OTHER` can also mean that the user name is not valid.
 - **`MOVED` or `CROSSSLOT` errors.** The instance is a cluster, but the client used a URI or client options. Use cluster options, as in [Memorystore for Redis Cluster and Cluster Mode Enabled Valkey](#memorystore-for-redis-cluster-and-cluster-mode-enabled-valkey).
 - **`ERR unknown command` for `HELLO`, or `ERR syntax error` from `clear()` or `iterator()`.** The Memorystore for Redis instance runs Redis 5.0 or earlier. Upgrade it to 6.x or later. See the version list in [Endpoint, port, and client](#endpoint-port-and-client).
+
+# Dragonfly
+
+`@keyv/redis` connects to [Dragonfly](https://www.dragonflydb.io/docs/getting-started) and [Dragonfly Cloud](https://www.dragonflydb.io/cloud) as it does to any Redis server. Dragonfly uses the Redis protocol and supports all the commands that the adapter sends. `KeyvRedis` passes an options object to `createCluster` from `@redis/client` when it has `rootNodes`, and to `createClient` otherwise. It changes the object only to apply `connectionTimeout` when you set it. So `username`, `password`, `socket`, `defaults`, and `nodeAddressMap` below are standard `@redis/client` options. `createKeyv` accepts the same arguments.
+
+## Deployments and client types
+
+| Deployment | Port | Connect with |
+| --- | --- | --- |
+| Dragonfly Cloud, Emulated Single-Shard | `6385` or `6379`, as in the **Connection URI** | A URI or client options |
+| Dragonfly Cloud, Dragonfly Swarm Multi-Shard | `6385` or `6379`, as in the **Connection URI** | Cluster options (`rootNodes`) |
+| Self-hosted, default mode | `6379`, or the value of `--port` | A URI or client options |
+| Self-hosted, `--cluster_mode=emulated` | `6379`, or the value of `--port` | A URI or client options. Cluster options also work. |
+| Self-hosted, `--cluster_mode=yes` | The port of each node | Cluster options (`rootNodes`) |
+
+## Dragonfly Cloud
+
+Select the data store in the Dragonfly Cloud console. When its status is **Active**, the details drawer shows the passkey and a **Connection URI**. The passkey is the password of the `default` user. See [Data Stores](https://www.dragonflydb.io/docs/cloud/datastores) and [Redis Clients](https://www.dragonflydb.io/docs/cloud/connect/redis-clients).
+
+A data store with a public network uses TLS and a passkey by default, so the URI is `rediss://default:<password>@<endpoint>:6385` (two `s`'s in the scheme). A data store with a private network has TLS and the passkey off by default. Use `redis://` when TLS is off.
+
+```js
+import Keyv from 'keyv';
+import KeyvRedis, { defaultReconnectStrategy } from '@keyv/redis';
+
+const url = new URL(`rediss://${process.env.DRAGONFLY_HOST}:${process.env.DRAGONFLY_PORT ?? 6385}`);
+url.username = 'default';
+url.password = process.env.DRAGONFLY_PASSWORD;
+
+const keyv = new Keyv(new KeyvRedis({
+  url: url.toString(),
+  socket: {
+    tls: true,
+    reconnectStrategy: defaultReconnectStrategy,
+  },
+}, {
+  connectionTimeout: 5_000,
+}));
+keyv.on('error', (error) => console.error('Dragonfly error', error));
+
+await keyv.set('greeting', 'hello', 60_000);
+console.log(await keyv.get('greeting')); // 'hello'
+await keyv.disconnect();
+```
+
+Set `DRAGONFLY_HOST`, `DRAGONFLY_PORT`, and `DRAGONFLY_PASSWORD` from the **Connection URI**.
+
+- When you set `url.password`, `URL` percent-encodes reserved characters such as `@`, so pass the passkey as the console shows it. You can also pass the full **Connection URI** as a string: `new KeyvRedis(process.env.DRAGONFLY_URL)`.
+- Dragonfly's own TLS example connects without a CA file, so you don't pass a `ca`. Leave `rejectUnauthorized` unset, and connect with the endpoint host name.
+- `connectionTimeout` is an adapter option, so it goes in the second argument. See [Connection errors and disconnect](#connection-errors-and-disconnect).
+- New data stores accept connections from all IP addresses. To limit them, use **Access** > **IP Allowlist** in the menu of the data store.
+
+## Self-hosted Dragonfly
+
+This command starts Dragonfly from its official image, with a password for the `default` user:
+
+```bash
+docker run -p 6379:6379 --ulimit memlock=-1 docker.dragonflydb.io/dragonflydb/dragonfly --requirepass="$DRAGONFLY_PASSWORD"
+```
+
+Then connect with a URI:
+
+```js
+import { createKeyv } from '@keyv/redis';
+
+const url = new URL('redis://localhost:6379');
+url.password = process.env.DRAGONFLY_PASSWORD;
+
+const keyv = createKeyv(url.toString(), { namespace: 'cache' });
+keyv.on('error', (error) => console.error('Dragonfly error', error));
+```
+
+Dragonfly has no password by default, and it listens on all network interfaces unless you set `--bind`. Set a password or an ACL user before other computers can connect to it. See [Getting Started](https://www.dragonflydb.io/docs/getting-started) for the other install methods.
+
+## Self-hosted TLS
+
+Start the server with `--tls`, `--tls_cert_file`, and `--tls_key_file`. The server port then refuses connections without TLS. If Node.js does not trust the CA that issued the certificate, pass the CA as `socket.ca`:
+
+```js
+import fs from 'node:fs';
+import Keyv from 'keyv';
+import KeyvRedis, { defaultReconnectStrategy } from '@keyv/redis';
+
+const keyv = new Keyv(new KeyvRedis({
+  username: process.env.DRAGONFLY_USERNAME ?? 'default',
+  password: process.env.DRAGONFLY_PASSWORD,
+  socket: {
+    host: process.env.DRAGONFLY_HOST,
+    port: Number(process.env.DRAGONFLY_PORT ?? 6379),
+    tls: true,
+    ca: fs.readFileSync('/path/to/ca.crt'),
+    reconnectStrategy: defaultReconnectStrategy,
+  },
+}, {
+  namespace: 'cache',
+  connectionTimeout: 5_000,
+}));
+keyv.on('error', (error) => console.error('Dragonfly error', error));
+```
+
+`password` here is the raw value. It is not percent-encoded, because it is not part of a URI. If the server also has `--tls_ca_cert_file`, it requires a client certificate. Add `cert` and `key` to `socket`, as in [Mutual TLS](#mutual-tls). See [Using Dragonfly with TLS](https://www.dragonflydb.io/docs/managing-dragonfly/using-tls).
+
+## Self-hosted ACL users
+
+`--requirepass` sets the password of the `default` user, which can run every command. To limit Keyv to one namespace, make an [ACL](https://www.dragonflydb.io/docs/managing-dragonfly/acl) user and pass its name as `username`:
+
+```bash
+ACL SETUSER keyv ON >your-password ~cache::* +GET +MGET +SET +EXISTS +UNLINK +SCAN +MULTI +EXEC +INFO
+```
+
+The pattern `~cache::*` matches the keys of the namespace `cache` with the default separator. Some options need more commands:
+
+- `useUnlink: false` needs `+DEL`.
+- Cluster options need `+CLUSTER`.
+- `noNamespaceAffectsAll: true` needs `+FLUSHDB` when you call `clear()` without a namespace.
+
+`INFO` is optional. Without it, the adapter uses `PXAT`, which Dragonfly supports. In Dragonfly Cloud, use **Access** > **ACL Rules** in the menu of the data store.
+
+## Emulated cluster mode or standalone
+
+The client that `KeyvRedis` uses depends only on the first argument. The adapter does not detect the mode of the server:
+
+- **A URI, client options, or a client from `createClient`.** `KeyvRedis` uses one connection to one server. This works in the default mode and with `--cluster_mode=emulated`.
+- **Cluster options or a client from `createCluster`.** The client sends `CLUSTER SLOTS` to find the nodes. In the default mode, Dragonfly rejects this command with `ERR Cluster is disabled`, and the connection fails.
+
+With `--cluster_mode=emulated`, one Dragonfly server answers cluster commands and reports that it owns all the hash slots. It still accepts commands and transactions with keys in different hash slots. Thus, a URI or client options is the simpler selection for a single server. Use cluster options with an emulated cluster when the same code must also connect to a Redis Cluster or to Dragonfly Swarm:
+
+```js
+import Keyv from 'keyv';
+import KeyvRedis, { defaultReconnectStrategy } from '@keyv/redis';
+
+const keyv = new Keyv(new KeyvRedis({
+  rootNodes: [{ url: `rediss://${process.env.DRAGONFLY_HOST}:${process.env.DRAGONFLY_PORT ?? 6385}` }],
+  defaults: {
+    username: 'default',
+    password: process.env.DRAGONFLY_PASSWORD,
+    socket: {
+      tls: true,
+      reconnectStrategy: defaultReconnectStrategy,
+    },
+  },
+}, {
+  connectionTimeout: 5_000,
+}));
+keyv.on('error', (error) => console.error('Dragonfly error', error));
+
+await keyv.setMany([
+  { key: 'user:1', value: 'Ada' },
+  { key: 'user:2', value: 'Grace' },
+]);
+console.log(await keyv.getMany(['user:1', 'user:2'])); // ['Ada', 'Grace']
+await keyv.disconnect();
+```
+
+- `@redis/client` uses `rootNodes` only to read the slot map. Put TLS settings and credentials in `defaults`, because the node connections use only `defaults` and the address that the server reports. For a private CA, add `ca` to `defaults.socket`.
+- An emulated cluster reports the IP address on which it accepted the connection. In a Docker container, that is the address of the container, which the client possibly can't reach. With TLS, the certificate check fails if the certificate does not include that address. To correct this, start the server with `--cluster_announce_ip` set to the host name that clients use. Set `--announce_port` also if the port is different.
+- If you can't change the server flags, map the address in the client. For an emulated cluster, which has one node, add `nodeAddressMap: () => ({ host: process.env.DRAGONFLY_HOST, port: 6379 })` next to `rootNodes`.
+
+Dragonfly Swarm and self-hosted servers with `--cluster_mode=yes` divide the hash slots between nodes. Always use cluster options for them. With a URI, commands fail with `MOVED` or `CROSSSLOT`. A self-hosted cluster also needs a configuration on each node before it accepts commands. See [Cluster Mode](https://www.dragonflydb.io/docs/managing-dragonfly/cluster-mode).
+
+## Multi-key commands, namespaces, and deletion
+
+The client type changes the commands that the adapter sends:
+
+| Method | URI or client options | Cluster options |
+| --- | --- | --- |
+| `getMany` | One `MGET` | One `MGET` for each hash slot |
+| `setMany`, `hasMany`, `deleteMany` | One `MULTI`/`EXEC` transaction | One transaction for each hash slot |
+| `clear()` | `SCAN`, then one `UNLINK` for each batch | `SCAN` on each primary node, then one `UNLINK` for each hash slot in a batch |
+
+On an emulated cluster, cluster options thus send more commands to the same server. For example, `getMany` with 50 keys can send up to 50 `MGET` commands.
+
+- **Namespaces.** The adapter adds `namespace` and `namespaceSeparator` (default `::`) before each key. `clear()` and `iterator()` only change or read keys with that prefix. The `keyPrefixSeparator` option from v5 is now `namespaceSeparator`. The adapter ignores the old name and emits a warning. See [Migrating from v5 to v6](#migrating-from-v5-to-v6).
+- **`clear()` without a namespace.** It deletes the keys that do not contain the separator. With `noNamespaceAffectsAll: true`, it sends `FLUSHDB`, which deletes all the keys in the database.
+- **`useUnlink`.** The default is `true`, and Dragonfly supports `UNLINK`. With `useUnlink: false`, the adapter sends `DEL`. Dragonfly [documents the two commands as equivalent](https://www.dragonflydb.io/docs/command-reference/generic/unlink), so you don't usually change this option.
+
+## Expiration and eviction
+
+Before its first `set` with a TTL or its first `setMany`, the adapter sends `INFO server` and reads `redis_version`. Dragonfly reports a Redis version there, in addition to its own `dragonfly_version`. For example, Dragonfly 2.2.1 reports `redis_version:7.4.0`. That is later than 6.2, so the adapter uses `PXAT`. No configuration is necessary. See [Expiration and TTL](#expiration-and-ttl).
+
+A TTL deletes a key at a set time. Eviction deletes keys when the server has no more memory. Dragonfly does not evict keys by default:
+
+- **Without eviction**, a full server rejects writes with `ERR Out of memory`. The adapter emits `error`, and `set` returns `false`.
+- **With eviction**, the server deletes keys to make space, and `get` returns `undefined` for them. Use this when Keyv is only a cache. Start a self-hosted server with `--cache_mode=true`, or set the [eviction policy](https://www.dragonflydb.io/docs/cloud/datastores#eviction-policy) of a Dragonfly Cloud data store to **Cache**.
+
+## Connection errors and disconnect
+
+Always attach an `error` listener. With a listener, a failed operation returns its fallback value, such as `undefined` from `get`. Without one, it rejects. See [Gracefully Handling Errors and Timeouts](#gracefully-handling-errors-and-timeouts).
+
+- **`throwOnConnectError`** (default `true`) makes the adapter reject when a connection attempt fails, with the connection error as the `cause`. But while the client continues to reconnect, the attempt does not fail, and the operation waits. A URI string without `connectionTimeout` thus waits with no limit when the server is down, and also when the password is incorrect.
+- **`connectionTimeout`** stops that wait. It also turns off reconnect unless you set `socket.reconnectStrategy`, so the examples set `defaultReconnectStrategy`.
+- **`disconnect()`** closes the connection after the commands in progress complete. Call `await keyv.disconnect()` when your application stops. `await keyv.store.disconnect(true)` closes the socket immediately. If you use the Keyv instance again, it opens a new connection.
+
+When Dragonfly is a secondary cache that must not delay a request, use `createKeyvNonBlocking`:
+
+```js
+import { createKeyvNonBlocking } from '@keyv/redis';
+
+const keyv = createKeyvNonBlocking(process.env.DRAGONFLY_URL, { connectionTimeout: 1_000 });
+keyv.on('error', (error) => console.error('Dragonfly error', error));
+```
+
+It turns off `throwOnConnectError`, `throwOnErrors`, the offline queue, and reconnect. When the server is down, an operation returns its fallback value when the connection attempt fails. The next operation tries to connect again. With cluster options, it changes only the two throw settings, so `connectionTimeout` is necessary there. See [Using the `createKeyvNonBlocking` function](#using-the-createkeyvnonblocking-function).
+
+## Dragonfly errors
+
+- **`ERR Cluster is disabled`, or `All the root nodes are unavailable`.** You used cluster options, but the server runs in the default mode. Use a URI or client options, or start the server with `--cluster_mode=emulated`. `All the root nodes are unavailable` can also mean that the server is down or refused the credentials. The `error` event shows the reason.
+- **`Redis timed out after 5000ms` with cluster options.** The client can't connect to the address that the server reports. Set `--cluster_announce_ip` or `nodeAddressMap`, as in [Emulated cluster mode or standalone](#emulated-cluster-mode-or-standalone). The adapter does not forward the `node-error` event, which has the cause. To see it, add `keyv.store.client.on('node-error', console.error)` before the first operation.
+- **`MOVED` or `CROSSSLOT`.** The server is part of a multi-shard cluster, but you used a URI or client options. Use cluster options.
+- **`ERR Bad TLS header`.** The server uses TLS, but the client does not. Use `rediss://` or `socket.tls: true`.
+- **`NOAUTH` or `WRONGPASS`.** The password is missing, or the user name or password is incorrect.
+- **`NOPERM`.** The ACL user can't run the command or can't use the key. Compare its rules with [Self-hosted ACL users](#self-hosted-acl-users), and make sure that its key pattern matches your `namespace` and `namespaceSeparator`.
 
 # API
 
