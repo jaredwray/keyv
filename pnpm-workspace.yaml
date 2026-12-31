@@ -46,3 +46,6 @@ overrides:
   # Each miniflare 4 release pins ws at 8.21.0.
   # miniflare 5 pins ws 8.23.1. The parent packages stay.
   "ws@>=8 <8.23.4": 8.23.4
+  # GHSA-wpgp-r9j3-rqqg. style-to-object 2.0.2 pins inline-style-parser at 0.2.9.
+  # 0.2.11 is the patched release and is old enough for minimumReleaseAge.
+  "inline-style-parser@<0.2.11": 0.2.11
