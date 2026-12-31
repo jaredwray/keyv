@@ -686,6 +686,7 @@ These changes don't cause compile errors, and most of them don't throw. Check yo
 - **A TTL of zero or less deletes the key.** `set(key, value, 0)` and a `setMany` entry with `ttl: 0` delete the key and write nothing. In v5, a TTL of `0` kept the entry with no expiry, and a negative TTL wrote an entry that was already expired. For no expiry, pass `undefined`, or pass `Infinity` to override a default `ttl`. Keyv 6.0.0 to 6.2.0 kept the entry with no expiry for a TTL of zero or less.
 - **The `ttl` option accepts zero or less as no default TTL.** `new Keyv({ ttl: 0 })` has no default TTL, as in v5. A negative `ttl` option has the same result. In v5, it made each entry expire at once.
 - **Fractional TTLs are rounded up.** Keyv rounds a fractional TTL up to the next millisecond.
+- **An `lru-cache` store uses the TTL of the write.** With `lru-cache` 7 or later as the store, the TTL of `set` or of a `setMany` entry replaces the default `ttl` of the `lru-cache` instance. In v5, `lru-cache` ignored the TTL of the write, and versions 11.3.0 to 11.5.3 threw an error and did not save the value. Keyv 6.0.0 to 6.2.0 had the same result as v5.
 - **Empty-string keys are rejected.** `set('', value)` and `delete('')` return `false`, and `get('')` returns `undefined`.
 - **Symbols can't be stored.** `set(key, Symbol())` emits `error`, so it rejects when no listener is attached and returns `false` when one is.
 - **`has()` reads the value.** With `checkExpired` on, which is the default, `has` reads and decodes the entry so it can skip expired values.
