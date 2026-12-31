@@ -35,7 +35,7 @@ const keyv = new Keyv({
 
 ## LRU caches
 
-[`quick-lru`](https://github.com/sindresorhus/quick-lru) and [`lru.min`](https://github.com/wellwelwel/lru.min) implement the Map API. Use them to bound memory.
+[`quick-lru`](https://github.com/sindresorhus/quick-lru), [`lru.min`](https://github.com/wellwelwel/lru.min), and [`lru-cache`](https://github.com/isaacs/node-lru-cache) implement the Map API. Use them to bound memory.
 
 ```js
 import Keyv from "keyv";
@@ -45,7 +45,12 @@ const lru = new QuickLRU({ maxSize: 1000 });
 const keyv = new Keyv({ store: lru });
 ```
 
-When the underlying store's `set` accepts a TTL argument, the memory adapter also passes a **relative** duration derived from the absolute `expires`, so the LRU can evict on its own as well as via Keyv's expiry check.
+The memory adapter also gives the store the time that the entry has left, in milliseconds, as the third argument of `set`:
+
+- `lru-cache` version 7 or later gets `{ ttl }`. Thus it can remove an expired entry before Keyv reads it.
+- All other stores get a number. `quick-lru` and `lru.min` ignore this number.
+
+Keyv examines the expiry of each entry on a read. Thus the TTL also applies in a store that ignores the third argument.
 
 ## What `KeyvMemoryAdapter` adds
 

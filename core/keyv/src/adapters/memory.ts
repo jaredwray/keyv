@@ -59,7 +59,7 @@ export type KeyvMemoryAdapterOptions = {
 /**
  * Interface for a Map-like store that can be used with KeyvMemoryAdapter.
  * This allows any object implementing these methods to be used as the underlying storage.
- * Compatible with Map, QuickLRU, lru.min, and other LRU cache implementations.
+ * Compatible with Map, QuickLRU, lru.min, lru-cache, and other LRU cache implementations.
  */
 export type KeyvMapType = {
 	/** Retrieves a value by key */
@@ -129,6 +129,16 @@ function isShardedStore(store: KeyvMapType): store is KeyvShardedMapType {
 		sharded.storeSize >= 1 &&
 		typeof sharded.getStoreMap === "function"
 	);
+}
+
+/**
+ * Tells if a store is an `lru-cache` of version 7 or later. Its `set()` accepts the ttl only in an
+ * options object. Versions 11.3.0 to 11.5.3 throw an error for a number, and the others ignore it.
+ * @param store - The store to check
+ * @returns True if the store has the `getRemainingTTL()` method of `lru-cache`
+ */
+function isLruCache(store: KeyvMapType): boolean {
+	return typeof (store as { getRemainingTTL?: unknown }).getRemainingTTL === "function";
 }
 
 /**
@@ -334,13 +344,7 @@ export class KeyvMemoryAdapter extends Hookified implements KeyvStorageAdapter {
 	 * @returns Always returns true indicating success
 	 */
 	public async set(key: string, value: KeyvAny, expires?: number): Promise<boolean> {
-		const keyPrefix = this.getKeyPrefix(key, this._namespace);
-		const entry: MemoryEntry = {
-			value,
-			expires: typeof expires === "number" ? expires : undefined,
-		};
-		// A Map/LRU underlay (e.g. QuickLRU) expects a relative duration, so derive it here.
-		this._store.set(keyPrefix, entry, ttlFromExpires(expires));
+		this.setEntry(key, value, expires);
 		return true;
 	}
 
@@ -351,12 +355,7 @@ export class KeyvMemoryAdapter extends Hookified implements KeyvStorageAdapter {
 	public async setMany<Value>(entries: KeyvStorageEntry<Value>[]): Promise<boolean[] | undefined> {
 		const results: boolean[] = [];
 		for (const entry of entries) {
-			const keyPrefix = this.getKeyPrefix(entry.key, this._namespace);
-			const memEntry: MemoryEntry = {
-				value: entry.value,
-				expires: typeof entry.expires === "number" ? entry.expires : undefined,
-			};
-			this._store.set(keyPrefix, memEntry, ttlFromExpires(entry.expires));
+			this.setEntry(entry.key, entry.value, entry.expires);
 			results.push(true);
 		}
 
@@ -653,6 +652,26 @@ export class KeyvMemoryAdapter extends Hookified implements KeyvStorageAdapter {
 		}
 
 		return expiredKeys.length;
+	}
+
+	/**
+	 * Writes one entry to the store. The store also gets the time that the entry has left, because
+	 * some stores can delete an expired entry without a read.
+	 * @param key - The key to store the value under
+	 * @param value - The value to store
+	 * @param expires - Optional absolute expiry as Unix ms since epoch
+	 */
+	private setEntry(key: string, value: KeyvAny, expires?: number): void {
+		const entry: MemoryEntry = {
+			value,
+			expires: typeof expires === "number" ? expires : undefined,
+		};
+		const ttl = ttlFromExpires(expires);
+		this._store.set(
+			this.getKeyPrefix(key, this._namespace),
+			entry,
+			isLruCache(this._store) ? { ttl } : ttl,
+		);
 	}
 
 	/**
