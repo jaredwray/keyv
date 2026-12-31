@@ -1827,6 +1827,40 @@ The run used the executables from the pinned Redis 8.10.2, Valkey 9.1.3, and Kiv
 | KiviDB | 500 | 270558 | 30062 | 19764 |
 <!-- BENCHMARK-RESULTS-END -->
 
+## Custom benchmark servers
+
+The host client can also run the benchmark on other servers that use the Redis protocol (RESP).
+Each custom server gets the same workload and the same reply checks as the default servers.
+The benchmark does not start a custom server. Start each custom server before the run.
+
+| Variable | Description |
+| --- | --- |
+| `BENCH_EXTRA_SERVERS` | A JSON array of custom servers. Each entry has a `name` and a `uri`. The default is an empty array. |
+| `BENCH_EXTRA_ONLY` | Set to `true` to run only the custom servers. The default is `false`. |
+
+```bash
+BENCH_EXTRA_SERVERS='[
+  {"name":"NazoState","uri":"redis://localhost:6382"},
+  {"name":"Dragonfly","uri":"redis://localhost:6383"}
+]' BENCH_EXTRA_ONLY=true pnpm --filter @keyv/redis benchmark
+```
+
+The custom servers run after the default servers, in the sequence of the array.
+The benchmark examines the two variables before the first run. An incorrect value stops the benchmark.
+
+* A `name` starts with a letter, a digit, or an underscore.
+* A `name` has a maximum of 32 letters, digits, spaces, dots, underscores, and hyphens.
+* Each `name` is different from the other names and from `Redis`, `Valkey`, and `KiviDB`. Letter case makes no difference.
+* A `uri` uses the `redis://` or `rediss://` scheme.
+* `BENCH_EXTRA_ONLY` is `true` or `false`. The value `true` needs a minimum of one custom server.
+
+A `uri` can contain a user name and a password. The benchmark does not write a `uri` to its output.
+An error message gives only the server name, the connection count, and the stage of the run.
+
+The results table in this README is only for the default servers.
+The `benchmark:readme` script stops if one of the two variables has a value.
+The Compose client does not read the two variables. Use the host client for custom servers.
+
 # License
 
 [MIT © Jared Wray](LICENSE)
