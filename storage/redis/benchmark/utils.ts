@@ -1,12 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Worker } from "node:worker_threads";
+import { benchmarkServers } from "./servers.js";
 import { openStore, preload, threadCount } from "./workload.js";
-
-const servers = [
-	{ name: "Redis", uri: process.env.REDIS_URI ?? "redis://127.0.0.1:16379" },
-	{ name: "Valkey", uri: process.env.VALKEY_URI ?? "redis://127.0.0.1:16370" },
-	{ name: "KiviDB", uri: process.env.KIVIDB_URI ?? "redis://127.0.0.1:16381" },
-];
 
 type Sample = { writes: number; end: number };
 
@@ -86,6 +81,8 @@ async function runPoint(name: string, uri: string, connections: number) {
 }
 
 export async function runBenchmarks(): Promise<string> {
+	// Each server uses the same workload. An incorrect configuration stops the run before it starts.
+	const servers = benchmarkServers();
 	const rows = [
 		"| Server | Connections | Verified reads | Verified writes | Operations/s |",
 		"| --- | ---: | ---: | ---: | ---: |",

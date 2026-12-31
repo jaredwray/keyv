@@ -6,6 +6,11 @@ const readmePath = new URL("../README.md", import.meta.url);
 const startMarker = "<!-- BENCHMARK-RESULTS-START -->";
 const endMarker = "<!-- BENCHMARK-RESULTS-END -->";
 
+// The README table is for the default servers only.
+if (process.env.BENCH_EXTRA_SERVERS || process.env.BENCH_EXTRA_ONLY) {
+	throw new Error("Unset BENCH_EXTRA_SERVERS and BENCH_EXTRA_ONLY to update the README.");
+}
+
 const table = await runBenchmarks();
 const readme = readFileSync(readmePath, "utf8");
 const start = readme.indexOf(startMarker);
