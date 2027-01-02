@@ -1493,10 +1493,10 @@ It turns off `throwOnConnectError`, `throwOnErrors`, the offline queue, and reco
 This command starts KiviDB 1.3.3 from its official image:
 
 ```bash
-docker run -d -p 6380:6380 kividb/kividb:v1.3.3
+docker run -d -p 127.0.0.1:6380:6380 kividb/kividb:v1.3.3
 ```
 
-The image starts with `--protected-mode no`, so a client on the host can connect. Then connect with a URI:
+The image starts with `--protected-mode no`, so a client on the host can connect. The bind `127.0.0.1` publishes the port on the local host only. Then connect with a URI:
 
 ```js
 import { createKeyv } from '@keyv/redis';
@@ -1516,7 +1516,7 @@ KiviDB has no password by default. Set a password before other computers can con
 Arguments after the image name replace the default command. Protected mode then turns on. Set a password when you pass your own flags:
 
 ```bash
-docker run -d -p 6380:6380 kividb/kividb:v1.3.3 --requirepass "$KIVIDB_PASSWORD"
+docker run -d -p 127.0.0.1:6380:6380 kividb/kividb:v1.3.3 --requirepass "$KIVIDB_PASSWORD"
 ```
 
 Then connect with a URI:
@@ -1540,7 +1540,7 @@ The default image has no TLS. Use the `v1.3.3-tls` image. TLS clients connect on
 Make `certs/server.crt` and `certs/server.key` readable by user ID 1000. The container runs as that user.
 
 ```bash
-docker run -d -p 6381:6381 \
+docker run -d -p 127.0.0.1:6381:6381 \
   -v "$PWD/certs:/certs:ro" \
   kividb/kividb:v1.3.3-tls \
   --port 0 \
