@@ -46,6 +46,7 @@ Redis storage adapter for [Keyv](https://github.com/jaredwray/keyv).
 * [Azure Managed Redis and Azure Cache for Redis](#azure-managed-redis-and-azure-cache-for-redis)
 * [Google Cloud Memorystore](#google-cloud-memorystore)
 * [Dragonfly](#dragonfly)
+* [KiviDB](#kividb)
 * [Keyv Redis Options](#keyv-redis-options)
 * [API](#api)
 * [Events](#events)
@@ -1482,6 +1483,104 @@ It turns off `throwOnConnectError`, `throwOnErrors`, the offline queue, and reco
 - **`ERR Bad TLS header`.** The server uses TLS, but the client does not. Use `rediss://` or `socket.tls: true`.
 - **`NOAUTH` or `WRONGPASS`.** The password is missing, or the user name or password is incorrect.
 - **`NOPERM`.** The ACL user can't run the command or can't use the key. Compare its rules with [Self-hosted ACL users](#self-hosted-acl-users), and make sure that its key pattern matches your `namespace` and `namespaceSeparator`.
+
+# KiviDB
+
+`@keyv/redis` connects to [KiviDB](https://kividb.io/docs) as it does to any Redis server. KiviDB uses the Redis protocol and supports the commands that Keyv needs. A self-hosted server listens on port `6380` by default. See [Install with Docker](https://kividb.io/docs/install/docker).
+
+## Docker
+
+This command starts KiviDB 1.3.3 from its official image:
+
+```bash
+docker run -d -p 6380:6380 kividb/kividb:v1.3.3
+```
+
+The image starts with `--protected-mode no`, so a client on the host can connect. Then connect with a URI:
+
+```js
+import { createKeyv } from '@keyv/redis';
+
+const keyv = createKeyv('redis://localhost:6380', { namespace: 'cache' });
+keyv.on('error', (error) => console.error('KiviDB error', error));
+
+await keyv.set('greeting', 'hello', 60_000);
+console.log(await keyv.get('greeting')); // 'hello'
+await keyv.disconnect();
+```
+
+KiviDB has no password by default. Set a password before other computers can connect to the server. Pin a version tag when you deploy. The `latest` tag is the default build. That build has no TLS.
+
+## Password
+
+Arguments after the image name replace the default command. Protected mode then turns on. Set a password when you pass your own flags:
+
+```bash
+docker run -d -p 6380:6380 kividb/kividb:v1.3.3 --requirepass "$KIVIDB_PASSWORD"
+```
+
+Then connect with a URI:
+
+```js
+import { createKeyv } from '@keyv/redis';
+
+const url = new URL('redis://localhost:6380');
+url.password = process.env.KIVIDB_PASSWORD;
+
+const keyv = createKeyv(url.toString(), { namespace: 'cache' });
+keyv.on('error', (error) => console.error('KiviDB error', error));
+```
+
+When you set `url.password`, `URL` percent-encodes reserved characters such as `@`. Pass the password as the server has it. `--requirepass` sets the password of the `default` user. If the password is absent, the server returns `NOAUTH`. If the password is incorrect, the server returns `WRONGPASS`.
+
+## TLS
+
+The default image has no TLS. Use the `v1.3.3-tls` image. TLS clients connect on `--tls-port`. `--port 0` turns off the plaintext port. The default build stops if you pass `--tls-port`.
+
+Make `certs/server.crt` and `certs/server.key` readable by user ID 1000. The container runs as that user.
+
+```bash
+docker run -d -p 6381:6381 \
+  -v "$PWD/certs:/certs:ro" \
+  kividb/kividb:v1.3.3-tls \
+  --port 0 \
+  --tls-port 6381 \
+  --tls-cert-file /certs/server.crt \
+  --tls-key-file /certs/server.key \
+  --requirepass "$KIVIDB_PASSWORD"
+```
+
+If Node.js does not trust the CA that issued the certificate, pass the CA as `socket.ca`:
+
+```js
+import fs from 'node:fs';
+import Keyv from 'keyv';
+import KeyvRedis, { defaultReconnectStrategy } from '@keyv/redis';
+
+const url = new URL('rediss://localhost:6381');
+url.password = process.env.KIVIDB_PASSWORD;
+
+const keyv = new Keyv(new KeyvRedis({
+  url: url.toString(),
+  socket: {
+    tls: true,
+    ca: fs.readFileSync('/path/to/ca.crt'),
+    reconnectStrategy: defaultReconnectStrategy,
+  },
+}, {
+  namespace: 'cache',
+  connectionTimeout: 5_000,
+}));
+keyv.on('error', (error) => console.error('KiviDB error', error));
+```
+
+Use `rediss://` (two `s`'s) and `socket.tls: true`. A `redis://` URI to the TLS port fails. Connect with the host name that the certificate contains. Leave `rejectUnauthorized` unset, so Node.js checks the certificate.
+
+`connectionTimeout` is an adapter option, so it goes in the second argument. See [TLS Support](#tls-support).
+
+If the server also has `--tls-ca-cert-file`, it requires a client certificate. Add `cert` and `key` to `socket`, as in [Mutual TLS](#mutual-tls). See [TLS](https://github.com/kividbio/kividb/blob/master/docs/CONFIGURATION.md#tls).
+
+Always attach an `error` listener. With a listener, a failed operation returns its fallback value, such as `undefined` from `get`. Without one, it rejects. See [Gracefully Handling Errors and Timeouts](#gracefully-handling-errors-and-timeouts).
 
 # API
 
