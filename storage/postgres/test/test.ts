@@ -1123,17 +1123,18 @@ describe("init", () => {
 		const table = `keyv_init_race_${faker.string.alphanumeric(12)}`;
 		const tableEsc = `"${table}"`;
 		const admin = new pg.Pool({ connectionString: postgresUri });
+		const winner = await admin.connect();
+		let keyv: KeyvPostgres | undefined;
 
 		try {
 			// The table is not visible to the adapter until COMMIT, so its CREATE TABLE waits for this
 			// transaction and then fails with 23505, as it does when two processes start together.
-			const winner = await admin.connect();
 			await winner.query("BEGIN");
 			await winner.query(
 				`CREATE TABLE ${tableEsc} (key VARCHAR(255) NOT NULL, value TEXT, namespace VARCHAR(255) DEFAULT NULL, expires BIGINT DEFAULT NULL)`,
 			);
 
-			const keyv = new KeyvPostgres({ uri: postgresUri, table });
+			keyv = new KeyvPostgres({ uri: postgresUri, table });
 			const errors: unknown[] = [];
 			keyv.on("error", (error: unknown) => errors.push(error));
 
@@ -1145,10 +1146,9 @@ describe("init", () => {
 					);
 					expect(waiting.rows).toHaveLength(1);
 				},
-				{ timeout: 5000 },
+				{ timeout: 3000 },
 			);
 			await winner.query("COMMIT");
-			winner.release();
 
 			expect(await keyv.set(faker.string.alphanumeric(10), faker.lorem.word())).toBe(true);
 			expect(errors).toEqual([]);
@@ -1161,6 +1161,12 @@ describe("init", () => {
 				`${table}_key_namespace_idx`,
 			]);
 		} finally {
+			// If the test fails before COMMIT, the transaction is open and the adapter waits for it.
+			// ROLLBACK closes it. After COMMIT, ROLLBACK has no effect.
+			await winner.query("ROLLBACK");
+			winner.release();
+			// An operation waits for `init`. Thus the adapter cannot create the table after the DROP.
+			await keyv?.has(faker.string.alphanumeric(10));
 			await admin.query(`DROP TABLE IF EXISTS ${tableEsc}`);
 			await admin.end();
 		}
