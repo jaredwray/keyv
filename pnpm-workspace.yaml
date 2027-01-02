@@ -37,8 +37,8 @@ overrides:
   semver@5.7.2: 7.8.6
   # 7.30.0 and 8.11.2 are still inside the Oct 15 advisories fixed by
   # 7.30.1 and 8.12.2. miniflare 4 pins undici at 7.28.0 exactly.
-  # >=7.30.1 resolves to 8.13.1, so the 7.x selector lifts that pin there.
-  "undici@>=7 <7.29.1": 8.13.1
+  # >=7.30.1 resolves to 8.14.1, so the 7.x selector lifts that pin there.
+  "undici@>=7 <7.29.1": 8.14.1
   "sharp@>=0.35 <0.35.5": 0.35.5
   # GHSA-8862-65x6-997w, GHSA-25qv-j4h4-x525, GHSA-w7p6-25gg-jppr,
   # and GHSA-rx28-c24h-x234. The lockfile resolves ws 8.23.0.
