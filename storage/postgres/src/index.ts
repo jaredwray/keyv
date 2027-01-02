@@ -8,7 +8,7 @@ import Keyv, {
 	keyvStorageCapability,
 } from "keyv";
 import type { DatabaseError, Pool, PoolConfig } from "pg";
-import { pool, releasePool } from "./pool.js";
+import { onPoolError, pool, releasePool } from "./pool.js";
 import type { KeyvPostgresOptions, Query } from "./types.js";
 
 /**
@@ -154,6 +154,18 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 	 * Additional PoolConfig properties passed through to the pg connection pool.
 	 */
 	private _poolConfig: PoolConfig = {};
+
+	/**
+	 * Emits on this adapter the errors that `pg` emits on the pool. `pg` emits `error` on the
+	 * pool when an idle connection fails, for example when the server closes it. The pool holds
+	 * this listener with a `WeakRef`, so this field keeps the listener alive.
+	 */
+	private readonly _poolErrorHandler = (error: Error): void => {
+		this.emit("error", error);
+	};
+
+	/** Removes {@link _poolErrorHandler} from the pool that this instance connected to. */
+	private _removePoolErrorHandler?: () => void;
 
 	/**
 	 * Creates a new KeyvPostgres instance.
@@ -745,7 +757,9 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 		const connection = this._pool;
 		this._pool = undefined;
 		if (connection) {
+			// The pool can emit `error` until it is closed, so the listener stays until then.
 			await releasePool(connection);
+			this._removePoolErrorHandler?.();
 		}
 	}
 
@@ -796,6 +810,7 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 	 */
 	private async connect(): Promise<Query> {
 		const conn = pool(this._uri, { ...this._poolConfig, ssl: this._ssl });
+		this._removePoolErrorHandler = onPoolError(conn, this._poolErrorHandler);
 		this._pool = conn;
 		return async (sql: string, values?: KeyvAny) => {
 			const data = await conn.query(sql, values);

@@ -518,6 +518,7 @@ await store.disconnect();
 **Events** (`on`, `once`, `emit`):
 
 - `error` — connection failures (constructor init) and query failures (`set` / `setMany`). Listen on the **adapter**, not only on the wrapping `Keyv` instance.
+- `error` — also an idle connection of the pool that fails, for example when the server closes it during a restart or a failover. `pg` removes that connection from the pool, and the next operation opens a new one. Adapters that share a pool each emit the error.
 
 ```js
 const store = new KeyvPostgres('postgresql://user:pass@localhost:5432/dbname');
@@ -1381,7 +1382,7 @@ Each application instance with this option runs its own timer. With many instanc
 
 With [high availability](https://learn.microsoft.com/en-us/azure/postgresql/high-availability/concepts-high-availability), Azure sends the write-ahead log to a standby server and waits for the standby before it confirms a write. After a failover, the host name stays the same, so `uri` does not change.
 
-A failover closes the open connections. If `pg.Pool` has an idle connection at that time, the pool emits an `error` event that the adapter does not handle. Node.js then stops the process, also when the store has an `error` listener. Run the application on a service that starts it again, such as Azure App Service, Container Apps, or AKS.
+A failover closes the open connections. If `pg.Pool` has an idle connection at that time, the store emits an `error` event for it. `pg` removes that connection from the pool, and the next operation opens a new one. A Keyv instance that has no `error` listener throws the error, and Node.js then stops the process. Add an `error` listener to Keyv, as in the examples above.
 
 `useUnloggedTable: true` makes writes faster, because PostgreSQL does not write the rows to the write-ahead log. On Flexible Server, this has a cost:
 
