@@ -132,9 +132,7 @@ export type RedisConnectionSentinelType =
 	| RedisSentinelType<RedisModules, RedisFunctions, RedisScripts, RespVersions, TypeMapping>;
 
 export type RedisClientConnectionType =
-	| RedisConnectionClientType
-	| RedisConnectionClusterType
-	| RedisConnectionSentinelType;
+	RedisConnectionClientType | RedisConnectionClusterType | RedisConnectionSentinelType;
 
 /**
  * First argument to the {@link KeyvRedis} constructor and {@link createKeyv}: a URI string,
