@@ -712,6 +712,24 @@ describe("namespace", () => {
 		expect(await postgres2.get(`${ns2}:${key}`)).toBe(val2);
 	});
 
+	test("an empty string namespace is the default namespace for iterator and clear", async () => {
+		const postgres = new KeyvPostgres({ uri: postgresUri });
+		postgres.namespace = "";
+		const key = faker.string.alphanumeric(10);
+		const value = faker.lorem.sentence();
+		await postgres.set(key, value);
+
+		const collected = new Map<string, string | undefined>();
+		for await (const [entryKey, entryValue] of postgres.iterator()) {
+			collected.set(entryKey, entryValue);
+		}
+
+		expect(collected.get(key)).toBe(value);
+
+		await postgres.clear();
+		expect(await postgres.has(key)).toBe(false);
+	});
+
 	test("delete is scoped to the namespace", async () => {
 		const ns1 = faker.string.alphanumeric(8);
 		const ns2 = faker.string.alphanumeric(8);

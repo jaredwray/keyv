@@ -354,7 +354,7 @@ store.clearExpiredInterval = 0;
 
 ## namespace
 
-Get or set the namespace for the adapter. Used for key prefixing and scoping operations like `clear()`.
+Get or set the namespace for the adapter. Used for key prefixing and scoping operations like `clear()`. An empty string is the same as no namespace: the adapter uses the default namespace.
 
 - Type: `string | undefined`
 - Default: `undefined`
@@ -468,7 +468,7 @@ const results = await store.hasMany(['foo', 'baz', 'unknown']); // [true, true, 
 
 ## .clear()
 
-Clear all keys in the current namespace. If no namespace is set, only keys without a namespace (SQL `NULL`) are removed.
+Clear all keys in the current namespace. If no namespace is set, or the namespace is an empty string, only keys in the default namespace are removed. The default namespace holds the rows that have SQL `NULL` or an empty string in the `namespace` column.
 
 - Returns: `Promise<void>`
 

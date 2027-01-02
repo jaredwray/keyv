@@ -649,19 +649,15 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 	}
 
 	/**
-	 * Clears all keys in the current namespace. If no namespace is set, only keys without a
-	 * namespace (the default namespace) are removed.
+	 * Clears all keys in the current namespace. If no namespace is set, or the namespace is an
+	 * empty string, only keys in the default namespace are removed. The default namespace holds
+	 * the rows that have SQL `NULL` or an empty string in the `namespace` column.
 	 *
 	 * @returns {Promise<void>} Resolves once the matching keys have been deleted.
 	 */
 	public async clear(): Promise<void> {
-		if (this._namespace) {
-			const del = `DELETE FROM ${escapeIdentifier(this._schema)}.${escapeIdentifier(this._table)} WHERE namespace = $1`;
-			await this.query(del, [this._namespace]);
-		} else {
-			const del = `DELETE FROM ${escapeIdentifier(this._schema)}.${escapeIdentifier(this._table)} WHERE namespace IS NULL`;
-			await this.query(del);
-		}
+		const del = `DELETE FROM ${escapeIdentifier(this._schema)}.${escapeIdentifier(this._table)} WHERE COALESCE(namespace, '') = COALESCE($1, '')`;
+		await this.query(del, [this.getNamespaceValue()]);
 	}
 
 	/**
@@ -689,7 +685,7 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 	 */
 	public async *iterator(): AsyncGenerator<[string, string | undefined], void, unknown> {
 		const limit = Number.parseInt(String(this._iterationLimit), 10) || 10;
-		const namespaceValue = this.getNamespaceValue() || null;
+		const namespaceValue = this.getNamespaceValue();
 
 		// Use keyset pagination (cursor-based) instead of OFFSET to handle
 		// concurrent deletions during iteration without skipping entries
@@ -699,15 +695,10 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 			let entries: Array<{ key: string; value: string | null }>;
 
 			try {
-				const where: string[] = [];
-				const params: Array<string | number | null> = [];
-
-				if (namespaceValue !== null) {
-					where.push(`namespace = $${params.length + 1}`);
-					params.push(namespaceValue);
-				} else {
-					where.push("namespace IS NULL");
-				}
+				// The same expression as the other queries and the unique index, so that an empty
+				// string namespace and no namespace read the same rows.
+				const where: string[] = ["COALESCE(namespace, '') = COALESCE($1, '')"];
+				const params: Array<string | number | null> = [namespaceValue];
 
 				if (lastKey !== null) {
 					where.push(`key > $${params.length + 1}`);
