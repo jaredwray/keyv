@@ -1100,6 +1100,55 @@ describe("deleteMany", () => {
 	});
 });
 
+describe("init", () => {
+	test("completes the schema when a different connection creates the table first", async () => {
+		const table = `keyv_init_race_${faker.string.alphanumeric(12)}`;
+		const tableEsc = `"${table}"`;
+		const admin = new pg.Pool({ connectionString: postgresUri });
+
+		try {
+			// The table is not visible to the adapter until COMMIT, so its CREATE TABLE waits for this
+			// transaction and then fails with 23505, as it does when two processes start together.
+			const winner = await admin.connect();
+			await winner.query("BEGIN");
+			await winner.query(
+				`CREATE TABLE ${tableEsc} (key VARCHAR(255) NOT NULL, value TEXT, namespace VARCHAR(255) DEFAULT NULL, expires BIGINT DEFAULT NULL)`,
+			);
+
+			const keyv = new KeyvPostgres({ uri: postgresUri, table });
+			const errors: unknown[] = [];
+			keyv.on("error", (error: unknown) => errors.push(error));
+
+			await vi.waitFor(
+				async () => {
+					const waiting = await admin.query(
+						"SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1",
+						[`CREATE TABLE IF NOT EXISTS %${tableEsc}%`],
+					);
+					expect(waiting.rows).toHaveLength(1);
+				},
+				{ timeout: 5000 },
+			);
+			await winner.query("COMMIT");
+			winner.release();
+
+			expect(await keyv.set(faker.string.alphanumeric(10), faker.lorem.word())).toBe(true);
+			expect(errors).toEqual([]);
+			const indexes = await admin.query(
+				"SELECT indexname FROM pg_indexes WHERE tablename = $1 ORDER BY indexname",
+				[table],
+			);
+			expect(indexes.rows.map((row) => row.indexname)).toEqual([
+				`${table}_expires_idx`,
+				`${table}_key_namespace_idx`,
+			]);
+		} finally {
+			await admin.query(`DROP TABLE IF EXISTS ${tableEsc}`);
+			await admin.end();
+		}
+	});
+});
+
 describe("connection", () => {
 	test("closes the connection on disconnect", async () => {
 		const keyv = new KeyvPostgres({

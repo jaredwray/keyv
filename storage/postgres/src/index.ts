@@ -24,11 +24,12 @@ function escapeIdentifier(identifier: string): string {
 }
 
 /**
- * Concurrent schema init can race on `CREATE INDEX IF NOT EXISTS`. These SQLSTATEs
- * mean the object already exists and are safe to ignore.
+ * Two connections can run the same `CREATE ... IF NOT EXISTS` statement at the same time. The
+ * statement of one of them then fails with one of these SQLSTATEs. They mean that the object
+ * exists, so the adapter ignores them.
  * 23505 = unique_violation, 42P07 = duplicate_table, 42710 = duplicate_object.
  */
-const ignorableInitErrorCodes = new Set(["23505", "42P07", "42710"]);
+const ignorableInitErrorCodes = new Set<string | undefined>(["23505", "42P07", "42710"]);
 
 /**
  * The longest delay Node.js timers accept, about 24.8 days. Node runs a timer with a longer
@@ -772,8 +773,9 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 
 	/**
 	 * Initializes the database connection and ensures the table schema exists.
-	 * Called from the constructor; errors are emitted rather than thrown, except for
-	 * ignorable race codes (`23505`, `42P07`, `42710`) from concurrent `CREATE INDEX`.
+	 * Called from the constructor. A statement that fails with an ignorable race code (`23505`,
+	 * `42P07`, `42710`) is skipped, and the statements after it still run. Any other error is
+	 * emitted, not thrown, and stops the schema statements.
 	 *
 	 * @param {string} createTable - SQL that creates the storage table (and schema if needed).
 	 * @param {string} migration - SQL that adds the `namespace` column to legacy tables.
@@ -793,17 +795,21 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 	): Promise<Query> {
 		const query = await this.connect();
 
-		try {
-			await query(createTable);
-			await query(migration);
-			await query(migrationExpires);
-			await query(dropOldPk);
-			await query(createIndex);
-			await query(createExpiresIndex);
-		} catch (error) {
-			/* v8 ignore next -- @preserve */
-			if (!ignorableInitErrorCodes.has((error as DatabaseError).code ?? "")) {
-				this.emit("error", error);
+		for (const statement of [
+			createTable,
+			migration,
+			migrationExpires,
+			dropOldPk,
+			createIndex,
+			createExpiresIndex,
+		]) {
+			try {
+				await query(statement);
+			} catch (error) {
+				if (!ignorableInitErrorCodes.has((error as DatabaseError).code)) {
+					this.emit("error", error);
+					break;
+				}
 			}
 		}
 
