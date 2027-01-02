@@ -354,7 +354,7 @@ store.clearExpiredInterval = 0;
 
 ## namespace
 
-Get or set the namespace for the adapter. Used for key prefixing and scoping operations like `clear()`.
+Get or set the namespace for the adapter. Used for key prefixing and scoping operations like `clear()`. An empty string is the same as no namespace: the adapter uses the default namespace.
 
 - Type: `string | undefined`
 - Default: `undefined`
@@ -407,7 +407,7 @@ await store.set('foo', 'bar', Date.now() + 5000); // expires in 5 seconds
 
 ## .setMany(entries)
 
-Set multiple key-value pairs at once using a single atomic PostgreSQL `INSERT ... UNNEST ... ON CONFLICT` statement. Each entry is a `KeyvStorageEntry<Value>` object (`{ key: string, value: Value, expires?: number }`), where `expires` is an absolute Unix-ms timestamp and `Value` is inferred from the entries provided. Returns a `boolean[]` indicating whether each entry was set successfully. Since the SQL statement is atomic, all entries either succeed (`true`) or all fail (`false`) together. On failure, an `error` event is emitted. An empty input returns `[]`.
+Set multiple key-value pairs at once using a single atomic PostgreSQL `INSERT ... UNNEST ... ON CONFLICT` statement. Each entry is a `KeyvStorageEntry<Value>` object (`{ key: string, value: Value, expires?: number }`), where `expires` is an absolute Unix-ms timestamp and `Value` is inferred from the entries provided. Returns a `boolean[]` indicating whether each entry was set successfully. Since the SQL statement is atomic, all entries either succeed (`true`) or all fail (`false`) together. On failure, an `error` event is emitted. An empty input returns `[]`. When a key is in more than one entry, the adapter writes the last entry for that key.
 
 - `entries` *(KeyvStorageEntry[])* - The entries to upsert.
 - Returns: `Promise<boolean[]>`
@@ -468,7 +468,7 @@ const results = await store.hasMany(['foo', 'baz', 'unknown']); // [true, true, 
 
 ## .clear()
 
-Clear all keys in the current namespace. If no namespace is set, only keys without a namespace (SQL `NULL`) are removed.
+Clear all keys in the current namespace. If no namespace is set, or the namespace is an empty string, only keys in the default namespace are removed. The default namespace holds the rows that have SQL `NULL` or an empty string in the `namespace` column.
 
 - Returns: `Promise<void>`
 
@@ -518,6 +518,7 @@ await store.disconnect();
 **Events** (`on`, `once`, `emit`):
 
 - `error` — connection failures (constructor init) and query failures (`set` / `setMany`). Listen on the **adapter**, not only on the wrapping `Keyv` instance.
+- `error` — also an idle connection of the pool that fails, for example when the server closes it during a restart or a failover. `pg` removes that connection from the pool, and the next operation opens a new one. Adapters that share a pool each emit the error.
 
 ```js
 const store = new KeyvPostgres('postgresql://user:pass@localhost:5432/dbname');
@@ -1381,7 +1382,7 @@ Each application instance with this option runs its own timer. With many instanc
 
 With [high availability](https://learn.microsoft.com/en-us/azure/postgresql/high-availability/concepts-high-availability), Azure sends the write-ahead log to a standby server and waits for the standby before it confirms a write. After a failover, the host name stays the same, so `uri` does not change.
 
-A failover closes the open connections. If `pg.Pool` has an idle connection at that time, the pool emits an `error` event that the adapter does not handle. Node.js then stops the process, also when the store has an `error` listener. Run the application on a service that starts it again, such as Azure App Service, Container Apps, or AKS.
+A failover closes the open connections. If `pg.Pool` has an idle connection at that time, the store emits an `error` event for it. `pg` removes that connection from the pool, and the next operation opens a new one. A Keyv instance that has no `error` listener throws the error, and Node.js then stops the process. Add an `error` listener to Keyv, as in the examples above.
 
 `useUnloggedTable: true` makes writes faster, because PostgreSQL does not write the rows to the write-ahead log. On Flexible Server, this has a cost:
 

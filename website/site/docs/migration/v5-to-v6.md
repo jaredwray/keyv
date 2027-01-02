@@ -201,7 +201,7 @@ In v5 every Keyv instance had a namespace, `keyv` by default, so `clear()` remov
 | DynamoDB | Deletes every item in the table. |
 | Cloudflare KV | Deletes every key in the KV namespace. |
 | Memcache | Removes only the entries v6 wrote with no namespace. With `noNamespaceAffectsAll: true`, flushes the whole server, as v5 did with or without a namespace. See [below](#keyvmemcache-clear-only-removes-the-stores-own-entries). |
-| SQLite, PostgreSQL, MySQL, MongoDB | Deletes only the rows or documents that have no namespace. |
+| SQLite, PostgreSQL, MySQL, MongoDB | Deletes only the rows or documents that have no namespace. An empty string namespace is the same as no namespace. |
 
 If other data or other apps share the backend, set a namespace on every Keyv instance that calls `clear()`.
 

@@ -115,7 +115,7 @@ With no namespace, some adapters' `clear()` removes much more than Keyv's entrie
 | Cloudflare KV | Deletes every key in the KV namespace |
 | Object storage | Deletes every object under `keyPrefix`. With no `keyPrefix`, deletes every object in the bucket |
 | Memcache | Removes only the entries v6 wrote with no namespace. With `noNamespaceAffectsAll: true`, flushes the whole server, as v5 did with or without a namespace |
-| SQLite, PostgreSQL, MySQL, MongoDB | Deletes only the rows or documents with no namespace |
+| SQLite, PostgreSQL, MySQL, MongoDB | Deletes only the rows or documents with no namespace. An empty string namespace is the same as no namespace |
 
 If the app calls `clear()` and the backend holds anything else, give every Keyv instance a namespace.
 

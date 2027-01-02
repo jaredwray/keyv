@@ -2,7 +2,7 @@ import { faker } from "@faker-js/faker";
 import { keyvIteratorTests, keyvTestSuite, storageTestSuite } from "@keyv/test-suite";
 import { Hookified } from "hookified";
 import Keyv from "keyv";
-import type { Pool } from "pg";
+import pg, { type Pool } from "pg";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import KeyvPostgres, { createKeyv } from "../src/index.js";
 
@@ -289,6 +289,22 @@ describe("set and setMany", () => {
 		await keyv.set(key, original);
 		await keyv.setMany([{ key, value: updated }]);
 		expect(await keyv.get(key)).toBe(updated);
+	});
+
+	test("setMany writes the last entry when a key is in more than one entry", async () => {
+		const keyv = new KeyvPostgres(postgresUri);
+		const key = faker.string.alphanumeric(10);
+		const otherKey = faker.string.alphanumeric(10);
+		const first = faker.lorem.sentence();
+		const last = faker.lorem.sentence();
+		const otherValue = faker.lorem.sentence();
+		const result = await keyv.setMany([
+			{ key, value: first },
+			{ key: otherKey, value: otherValue },
+			{ key, value: last },
+		]);
+		expect(result).toEqual([true, true, true]);
+		expect(await keyv.getMany([key, otherKey])).toStrictEqual([last, otherValue]);
 	});
 
 	test("gracefully handles non-JSON string values", async () => {
@@ -696,6 +712,24 @@ describe("namespace", () => {
 		expect(await postgres2.get(`${ns2}:${key}`)).toBe(val2);
 	});
 
+	test("an empty string namespace is the default namespace for iterator and clear", async () => {
+		const postgres = new KeyvPostgres({ uri: postgresUri });
+		postgres.namespace = "";
+		const key = faker.string.alphanumeric(10);
+		const value = faker.lorem.sentence();
+		await postgres.set(key, value);
+
+		const collected = new Map<string, string | undefined>();
+		for await (const [entryKey, entryValue] of postgres.iterator()) {
+			collected.set(entryKey, entryValue);
+		}
+
+		expect(collected.get(key)).toBe(value);
+
+		await postgres.clear();
+		expect(await postgres.has(key)).toBe(false);
+	});
+
 	test("delete is scoped to the namespace", async () => {
 		const ns1 = faker.string.alphanumeric(8);
 		const ns2 = faker.string.alphanumeric(8);
@@ -1084,6 +1118,61 @@ describe("deleteMany", () => {
 	});
 });
 
+describe("init", () => {
+	test("completes the schema when a different connection creates the table first", async () => {
+		const table = `keyv_init_race_${faker.string.alphanumeric(12)}`;
+		const tableEsc = `"${table}"`;
+		const admin = new pg.Pool({ connectionString: postgresUri });
+		const winner = await admin.connect();
+		let keyv: KeyvPostgres | undefined;
+
+		try {
+			// The table is not visible to the adapter until COMMIT, so its CREATE TABLE waits for this
+			// transaction and then fails with 23505, as it does when two processes start together.
+			await winner.query("BEGIN");
+			await winner.query(
+				`CREATE TABLE ${tableEsc} (key VARCHAR(255) NOT NULL, value TEXT, namespace VARCHAR(255) DEFAULT NULL, expires BIGINT DEFAULT NULL)`,
+			);
+
+			keyv = new KeyvPostgres({ uri: postgresUri, table });
+			const errors: unknown[] = [];
+			keyv.on("error", (error: unknown) => errors.push(error));
+
+			await vi.waitFor(
+				async () => {
+					const waiting = await admin.query(
+						"SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1",
+						[`CREATE TABLE IF NOT EXISTS %${tableEsc}%`],
+					);
+					expect(waiting.rows).toHaveLength(1);
+				},
+				{ timeout: 3000 },
+			);
+			await winner.query("COMMIT");
+
+			expect(await keyv.set(faker.string.alphanumeric(10), faker.lorem.word())).toBe(true);
+			expect(errors).toEqual([]);
+			const indexes = await admin.query(
+				"SELECT indexname FROM pg_indexes WHERE tablename = $1 ORDER BY indexname",
+				[table],
+			);
+			expect(indexes.rows.map((row) => row.indexname)).toEqual([
+				`${table}_expires_idx`,
+				`${table}_key_namespace_idx`,
+			]);
+		} finally {
+			// If the test fails before COMMIT, the transaction is open and the adapter waits for it.
+			// ROLLBACK closes it. After COMMIT, ROLLBACK has no effect.
+			await winner.query("ROLLBACK");
+			winner.release();
+			// An operation waits for `init`. Thus the adapter cannot create the table after the DROP.
+			await keyv?.has(faker.string.alphanumeric(10));
+			await admin.query(`DROP TABLE IF EXISTS ${tableEsc}`);
+			await admin.end();
+		}
+	});
+});
+
 describe("connection", () => {
 	test("closes the connection on disconnect", async () => {
 		const keyv = new KeyvPostgres({
@@ -1149,6 +1238,48 @@ describe("connection", () => {
 		expect(await second.get(key)).toBe(value);
 		await second.disconnect();
 		await expect(second.get(key)).rejects.toBeDefined();
+	});
+
+	test("emits error only on the adapters that use the pool when the server closes an idle connection", async () => {
+		const options = {
+			uri: postgresUri,
+			application_name: `idle-error-${faker.string.alphanumeric(8)}`,
+			max: 1,
+		};
+		const closed = new KeyvPostgres(options);
+		const open = new KeyvPostgres(options);
+		const closedErrors: unknown[] = [];
+		const openErrors: unknown[] = [];
+		closed.on("error", (error: unknown) => closedErrors.push(error));
+		open.on("error", (error: unknown) => openErrors.push(error));
+		await closed.get(faker.string.alphanumeric(10));
+		await open.get(faker.string.alphanumeric(10));
+		await closed.disconnect();
+
+		const admin = new pg.Client({ connectionString: postgresUri });
+		await admin.connect();
+		try {
+			await admin.query(
+				"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1",
+				[options.application_name],
+			);
+		} finally {
+			await admin.end();
+		}
+
+		await vi.waitFor(
+			() => {
+				expect(openErrors).toHaveLength(1);
+			},
+			{ timeout: 3000 },
+		);
+		expect(openErrors[0]).toBeInstanceOf(Error);
+		expect(closedErrors).toEqual([]);
+
+		const key = faker.string.alphanumeric(10);
+		expect(await open.set(key, "value")).toBe(true);
+		expect(await open.get(key)).toBe("value");
+		await open.disconnect();
 	});
 });
 

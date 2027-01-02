@@ -6,6 +6,68 @@ type CachedPool = {
 	refs: number;
 };
 
+/** Receives an error that `pg` emits on a pool. */
+export type PoolErrorListener = (error: Error) => void;
+
+/**
+ * The `error` listeners of each pool. The pool has a `WeakRef` to each listener. Thus the
+ * garbage collector can remove an adapter that did not disconnect.
+ */
+const poolErrorListeners = new WeakMap<Pool, Set<WeakRef<PoolErrorListener>>>();
+
+/**
+ * Removes the `WeakRef` of a listener after the garbage collector removed the listener. A test
+ * cannot start the garbage collector, so the coverage report ignores the callback.
+ */
+/* v8 ignore start -- @preserve */
+const collectedListeners = new FinalizationRegistry<() => void>((remove) => {
+	remove();
+});
+/* v8 ignore stop -- @preserve */
+
+/**
+ * Creates a `pg.Pool` with one `error` listener. `pg` emits `error` on the pool when an idle
+ * connection fails, for example when the server closes it. Node.js throws an `error` event
+ * that has no listener, and that stops the process. The listener sends the error to the
+ * listeners from {@link onPoolError}.
+ * @param {string} uri - The PostgreSQL connection URI.
+ * @param {PoolConfig} options - The pool configuration.
+ * @returns {Pool} The new pool.
+ */
+function createPool(uri: string, options: PoolConfig): Pool {
+	const created = new pg.Pool({ connectionString: uri, ...options });
+	const listeners = new Set<WeakRef<PoolErrorListener>>();
+	poolErrorListeners.set(created, listeners);
+	created.on("error", (error: Error) => {
+		for (const reference of listeners) {
+			reference.deref()?.(error);
+		}
+	});
+	return created;
+}
+
+/**
+ * Adds a listener for the errors that `pg` emits on a pool from {@link pool}. The pool does not
+ * keep the listener alive, so the caller must keep a reference to it.
+ * @param {Pool} connection - A pool that {@link pool} returned.
+ * @param {PoolErrorListener} listener - The function that receives each error.
+ * @returns {() => void} A function that removes the listener.
+ */
+export const onPoolError = (connection: Pool, listener: PoolErrorListener): (() => void) => {
+	const listeners = poolErrorListeners.get(connection) as Set<WeakRef<PoolErrorListener>>;
+	const reference = new WeakRef(listener);
+	const remove = () => {
+		listeners.delete(reference);
+	};
+
+	listeners.add(reference);
+	collectedListeners.register(listener, remove, reference);
+	return () => {
+		collectedListeners.unregister(reference);
+		remove();
+	};
+};
+
 /**
  * Serializes a pool configuration value into a canonical cache key fragment.
  * Returns `undefined` when the value contains functions, symbols, non-finite numbers,
@@ -134,7 +196,7 @@ export const createPoolManager = () => {
 		getPool(uri: string, options: PoolConfig = {}): Pool {
 			const key = getCacheKey(uri, options);
 			if (key === undefined) {
-				const created = new pg.Pool({ connectionString: uri, ...options });
+				const created = createPool(uri, options);
 				pools.set(Symbol("uncached-pool"), { pool: created, refs: 1 });
 				return created;
 			}
@@ -145,7 +207,7 @@ export const createPoolManager = () => {
 				return existing.pool;
 			}
 
-			const created = new pg.Pool({ connectionString: uri, ...options });
+			const created = createPool(uri, options);
 			pools.set(key, { pool: created, refs: 1 });
 			return created;
 		},

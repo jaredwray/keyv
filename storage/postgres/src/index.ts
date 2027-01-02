@@ -8,7 +8,7 @@ import Keyv, {
 	keyvStorageCapability,
 } from "keyv";
 import type { DatabaseError, Pool, PoolConfig } from "pg";
-import { pool, releasePool } from "./pool.js";
+import { onPoolError, pool, releasePool } from "./pool.js";
 import type { KeyvPostgresOptions, Query } from "./types.js";
 
 /**
@@ -24,11 +24,12 @@ function escapeIdentifier(identifier: string): string {
 }
 
 /**
- * Concurrent schema init can race on `CREATE INDEX IF NOT EXISTS`. These SQLSTATEs
- * mean the object already exists and are safe to ignore.
+ * Two connections can run the same `CREATE ... IF NOT EXISTS` statement at the same time. The
+ * statement of one of them then fails with one of these SQLSTATEs. They mean that the object
+ * exists, so the adapter ignores them.
  * 23505 = unique_violation, 42P07 = duplicate_table, 42710 = duplicate_object.
  */
-const ignorableInitErrorCodes = new Set(["23505", "42P07", "42710"]);
+const ignorableInitErrorCodes = new Set<string | undefined>(["23505", "42P07", "42710"]);
 
 /**
  * The longest delay Node.js timers accept, about 24.8 days. Node runs a timer with a longer
@@ -154,6 +155,18 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 	 * Additional PoolConfig properties passed through to the pg connection pool.
 	 */
 	private _poolConfig: PoolConfig = {};
+
+	/**
+	 * Emits on this adapter the errors that `pg` emits on the pool. `pg` emits `error` on the
+	 * pool when an idle connection fails, for example when the server closes it. The pool holds
+	 * this listener with a `WeakRef`, so this field keeps the listener alive.
+	 */
+	private readonly _poolErrorHandler = (error: Error): void => {
+		this.emit("error", error);
+	};
+
+	/** Removes {@link _poolErrorHandler} from the pool that this instance connected to. */
+	private _removePoolErrorHandler?: () => void;
 
 	/**
 	 * Creates a new KeyvPostgres instance.
@@ -502,6 +515,7 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 	 * @template Value - The type of the stored values.
 	 * @param {KeyvStorageEntry<Value>[]} entries - An array of key-value entry objects. Each
 	 * entry may include an absolute `expires` timestamp in Unix milliseconds.
+	 * When a key is in more than one entry, the adapter writes the last entry for that key.
 	 * @returns {Promise<boolean[] | undefined>} Booleans in the same order as `entries`. The
 	 * statement is atomic: all entries succeed (`true`) or all fail (`false`). On failure an
 	 * `error` event is emitted. An empty input returns `[]`.
@@ -512,10 +526,16 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 		}
 
 		try {
+			// PostgreSQL rejects an upsert that changes the same row two times.
+			const lastEntries = new Map<string, KeyvStorageEntry<Value>>();
+			for (const entry of entries) {
+				lastEntries.set(entry.key, entry);
+			}
+
 			const keys = [];
 			const values = [];
 			const expiresArray: Array<number | null> = [];
-			for (const { key, value, expires } of entries) {
+			for (const { key, value, expires } of lastEntries.values()) {
 				keys.push(key);
 				values.push(value);
 				expiresArray.push(expires ?? null);
@@ -629,19 +649,15 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 	}
 
 	/**
-	 * Clears all keys in the current namespace. If no namespace is set, only keys without a
-	 * namespace (the default namespace) are removed.
+	 * Clears all keys in the current namespace. If no namespace is set, or the namespace is an
+	 * empty string, only keys in the default namespace are removed. The default namespace holds
+	 * the rows that have SQL `NULL` or an empty string in the `namespace` column.
 	 *
 	 * @returns {Promise<void>} Resolves once the matching keys have been deleted.
 	 */
 	public async clear(): Promise<void> {
-		if (this._namespace) {
-			const del = `DELETE FROM ${escapeIdentifier(this._schema)}.${escapeIdentifier(this._table)} WHERE namespace = $1`;
-			await this.query(del, [this._namespace]);
-		} else {
-			const del = `DELETE FROM ${escapeIdentifier(this._schema)}.${escapeIdentifier(this._table)} WHERE namespace IS NULL`;
-			await this.query(del);
-		}
+		const del = `DELETE FROM ${escapeIdentifier(this._schema)}.${escapeIdentifier(this._table)} WHERE COALESCE(namespace, '') = COALESCE($1, '')`;
+		await this.query(del, [this.getNamespaceValue()]);
 	}
 
 	/**
@@ -669,7 +685,7 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 	 */
 	public async *iterator(): AsyncGenerator<[string, string | undefined], void, unknown> {
 		const limit = Number.parseInt(String(this._iterationLimit), 10) || 10;
-		const namespaceValue = this.getNamespaceValue() || null;
+		const namespaceValue = this.getNamespaceValue();
 
 		// Use keyset pagination (cursor-based) instead of OFFSET to handle
 		// concurrent deletions during iteration without skipping entries
@@ -679,15 +695,10 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 			let entries: Array<{ key: string; value: string | null }>;
 
 			try {
-				const where: string[] = [];
-				const params: Array<string | number | null> = [];
-
-				if (namespaceValue !== null) {
-					where.push(`namespace = $${params.length + 1}`);
-					params.push(namespaceValue);
-				} else {
-					where.push("namespace IS NULL");
-				}
+				// The same expression as the other queries and the unique index, so that an empty
+				// string namespace and no namespace read the same rows.
+				const where: string[] = ["COALESCE(namespace, '') = COALESCE($1, '')"];
+				const params: Array<string | number | null> = [namespaceValue];
 
 				if (lastKey !== null) {
 					where.push(`key > $${params.length + 1}`);
@@ -745,14 +756,17 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 		const connection = this._pool;
 		this._pool = undefined;
 		if (connection) {
+			// The pool can emit `error` until it is closed, so the listener stays until then.
 			await releasePool(connection);
+			this._removePoolErrorHandler?.();
 		}
 	}
 
 	/**
 	 * Initializes the database connection and ensures the table schema exists.
-	 * Called from the constructor; errors are emitted rather than thrown, except for
-	 * ignorable race codes (`23505`, `42P07`, `42710`) from concurrent `CREATE INDEX`.
+	 * Called from the constructor. A statement that fails with an ignorable race code (`23505`,
+	 * `42P07`, `42710`) is skipped, and the statements after it still run. Any other error is
+	 * emitted, not thrown, and stops the schema statements.
 	 *
 	 * @param {string} createTable - SQL that creates the storage table (and schema if needed).
 	 * @param {string} migration - SQL that adds the `namespace` column to legacy tables.
@@ -772,17 +786,21 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 	): Promise<Query> {
 		const query = await this.connect();
 
-		try {
-			await query(createTable);
-			await query(migration);
-			await query(migrationExpires);
-			await query(dropOldPk);
-			await query(createIndex);
-			await query(createExpiresIndex);
-		} catch (error) {
-			/* v8 ignore next -- @preserve */
-			if (!ignorableInitErrorCodes.has((error as DatabaseError).code ?? "")) {
-				this.emit("error", error);
+		for (const statement of [
+			createTable,
+			migration,
+			migrationExpires,
+			dropOldPk,
+			createIndex,
+			createExpiresIndex,
+		]) {
+			try {
+				await query(statement);
+			} catch (error) {
+				if (!ignorableInitErrorCodes.has((error as DatabaseError).code)) {
+					this.emit("error", error);
+					break;
+				}
 			}
 		}
 
@@ -796,6 +814,7 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 	 */
 	private async connect(): Promise<Query> {
 		const conn = pool(this._uri, { ...this._poolConfig, ssl: this._ssl });
+		this._removePoolErrorHandler = onPoolError(conn, this._poolErrorHandler);
 		this._pool = conn;
 		return async (sql: string, values?: KeyvAny) => {
 			const data = await conn.query(sql, values);
