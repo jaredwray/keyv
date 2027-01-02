@@ -291,6 +291,22 @@ describe("set and setMany", () => {
 		expect(await keyv.get(key)).toBe(updated);
 	});
 
+	test("setMany writes the last entry when a key is in more than one entry", async () => {
+		const keyv = new KeyvPostgres(postgresUri);
+		const key = faker.string.alphanumeric(10);
+		const otherKey = faker.string.alphanumeric(10);
+		const first = faker.lorem.sentence();
+		const last = faker.lorem.sentence();
+		const otherValue = faker.lorem.sentence();
+		const result = await keyv.setMany([
+			{ key, value: first },
+			{ key: otherKey, value: otherValue },
+			{ key, value: last },
+		]);
+		expect(result).toEqual([true, true, true]);
+		expect(await keyv.getMany([key, otherKey])).toStrictEqual([last, otherValue]);
+	});
+
 	test("gracefully handles non-JSON string values", async () => {
 		const keyv = new KeyvPostgres({ uri: postgresUri });
 		const key = faker.string.alphanumeric(10);

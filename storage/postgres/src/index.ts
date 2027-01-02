@@ -514,6 +514,7 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 	 * @template Value - The type of the stored values.
 	 * @param {KeyvStorageEntry<Value>[]} entries - An array of key-value entry objects. Each
 	 * entry may include an absolute `expires` timestamp in Unix milliseconds.
+	 * When a key is in more than one entry, the adapter writes the last entry for that key.
 	 * @returns {Promise<boolean[] | undefined>} Booleans in the same order as `entries`. The
 	 * statement is atomic: all entries succeed (`true`) or all fail (`false`). On failure an
 	 * `error` event is emitted. An empty input returns `[]`.
@@ -524,10 +525,16 @@ export class KeyvPostgres extends Hookified implements KeyvStorageAdapter {
 		}
 
 		try {
+			// PostgreSQL rejects an upsert that changes the same row two times.
+			const lastEntries = new Map<string, KeyvStorageEntry<Value>>();
+			for (const entry of entries) {
+				lastEntries.set(entry.key, entry);
+			}
+
 			const keys = [];
 			const values = [];
 			const expiresArray: Array<number | null> = [];
-			for (const { key, value, expires } of entries) {
+			for (const { key, value, expires } of lastEntries.values()) {
 				keys.push(key);
 				values.push(value);
 				expiresArray.push(expires ?? null);
