@@ -46,9 +46,6 @@ export type KeyvValkeyGlideOptions = {
  * a connection URI string, an options object, or an existing GLIDE client.
  */
 export type KeyvValkeyGlideConnect =
-	| string
-	| KeyvValkeyGlideOptions
-	| GlideClient
-	| GlideClusterClient;
+	string | KeyvValkeyGlideOptions | GlideClient | GlideClusterClient;
 
 export type KeyvValkeyGlideClient = GlideClient | GlideClusterClient;

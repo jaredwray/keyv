@@ -20,7 +20,7 @@
     "website:dev": "pnpm generate-docs && docula serve --watch --clean -s ./site -o ./dist"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.9",
+    "@biomejs/biome": "^2.6.12",
     "@vitest/coverage-v8": "^5.1.2",
     "docula": "^3.0.2",
     "js-yaml": "^5.5.0",

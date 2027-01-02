@@ -54,7 +54,7 @@
 		"mongodb": "^7.9.1"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.9",
+		"@biomejs/biome": "^2.6.12",
 		"@faker-js/faker": "^10.6.0",
 		"@keyv/test-suite": "workspace:^",
 		"@vitest/coverage-v8": "^5.1.2",

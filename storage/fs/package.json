@@ -61,7 +61,7 @@
 		"@keyv/test-suite": "workspace:^",
 		"@monstermann/tinybench-pretty-printer": "^0.3.0",
 		"keyv-file": "^5.3.5",
-		"tinybench": "^6.2.2"
+		"tinybench": "^6.2.6"
 	},
 	"peerDependencies": {
 		"keyv": "workspace:^"
